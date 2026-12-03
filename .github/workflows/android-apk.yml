@@ -85,6 +85,23 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: Show the signing fingerprint (must match Firebase)
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          GOT=$("$APKSIGNER" verify --print-certs "$APK" 2>&1 | grep -i 'certificate SHA-1' | head -1 | sed 's/.*: *//' | tr -d ': ' | tr 'A-F' 'a-f')
+          WANT=$(grep -o '"certificate_hash": *"[0-9a-fA-F]*"' android/app/google-services.json | sed 's/.*: *"//;s/"//' | tr 'A-F' 'a-f')
+          echo "This APK is signed with SHA-1:        $GOT"
+          echo "google-services.json has SHA-1(s):   $WANT"
+          if [ -n "$GOT" ] && echo "$WANT" | grep -qx "$GOT"; then
+            MSG="Signing key matches Firebase. Google sign-in should work."
+            echo "$MSG"
+          else
+            MSG="Signing key does NOT match google-services.json. Add this SHA-1 in Firebase (Project settings, your Android app, Add fingerprint): $GOT"
+            echo "::warning::$MSG"
+          fi
+          { echo "### Signing check"; echo ""; echo "APK SHA-1: \`$GOT\`"; echo ""; echo "$MSG"; } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
         with:
           name: life-debug-apk

@@ -1,0 +1,26 @@
+# Quick check (about a minute): types + logic tests, without building the APK.
+# Run it: GitHub -> Actions -> "Quick checks" -> Run workflow.
+name: Quick checks
+
+on:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - name: Types and logic tests
+        run: |
+          set +e
+          npm run check > check.log 2>&1
+          CODE=$?
+          cat check.log
+          { echo "### Quick checks"; echo ""; if [ $CODE -eq 0 ]; then echo "All good."; else echo '```'; grep -E "error TS|FAIL|failed" check.log | head -60; echo '```'; fi; echo ""; tail -3 check.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $CODE

@@ -102,7 +102,7 @@ export function SheetMigrationModal({ vehicles, currentUserUid, onClose, onDone 
       // 2. what is already imported (so running this twice never doubles anything)
       setProgress('Checking what is already in your garage…');
       const have = new Set<string>();
-      for (const c of new Set(plan.logs.map((l) => l.collection))) {
+      for (const c of new Set<string>(plan.logs.map((l) => String(l.collection)))) {
         const snap = await getDocs(query(collection(db, c), where('userId', '==', currentUserUid)));
         snap.forEach((d) => { const k = (d.data() as any).importKey; if (k) have.add(k); });
       }

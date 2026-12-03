@@ -680,7 +680,7 @@ async function aiTests() {
 
 
   // every ready-made example must read correctly and be the dimension it is listed under (a 2D equation in 3D is extended along z)
-  const badChips = ALL_SET_CHIPS().map((c) => { const r = MP.parseRow(c.text); return r.ok ? (r.dim === c.dim || (c.dim === 3 && r.dim === 2) ? '' : `${c.label}: wrong dim ${r.dim}`) : `${c.label}: ${r.error}`; }).filter(Boolean);
+  const badChips = ALL_SET_CHIPS().map((c) => { const r = MP.parseRow(c.text); return r.ok ? (r.dim === c.dim || (c.dim === 3 && r.dim === 2) ? '' : `${c.label}: wrong dim ${r.dim}`) : `${c.label}: ${(r as any).error}`; }).filter(Boolean);
   eq('all palette examples parse', badChips, []);
   eq('palette has the main families', [PALETTE_2D, PALETTE_3D].map((p) => ['poly', 'log', 'calc', 'trig'].every((id) => p.some((g) => g.id === id) || (id === 'poly' && p.some((g) => g.id === 'surf')))), [true, true]);
   // insert chips: the caret position must stay inside the inserted text

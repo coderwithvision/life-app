@@ -16,6 +16,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        debug {
+            // Cloud builds (GitHub Actions) point this at your saved debug key so the app keeps the same fingerprint.
+            // On your PC the variable is not set and Android Studio's own debug key is used as before.
+            def ciKey = System.getenv('DEBUG_KEYSTORE_PATH')
+            if (ciKey) {
+                storeFile file(ciKey)
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false

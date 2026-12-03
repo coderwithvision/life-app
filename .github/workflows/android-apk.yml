@@ -76,8 +76,16 @@ jobs:
         env:
           KS: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
-          if [ -n "$KS" ]; then mkdir -p ~/.android && echo "$KS" | base64 -d > ~/.android/debug.keystore; echo "using saved debug key";
-          else echo "::warning::No DEBUG_KEYSTORE_B64 secret: this build gets a new random key, so Google sign-in will not work until its SHA-1 is added in Firebase."; fi
+          if [ -n "$KS" ]; then
+            echo "$KS" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/debug.keystore"
+            echo "DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
+            mkdir -p ~/.android && cp "$RUNNER_TEMP/debug.keystore" ~/.android/debug.keystore
+            echo "using saved debug key; its fingerprint is:"
+            keytool -list -v -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey -storepass android | grep -E "SHA1:" \
+              || echo "::warning::The saved key could not be read (wrong alias or password?)."
+          else
+            echo "::warning::No DEBUG_KEYSTORE_B64 secret: this build gets a new random key, so Google sign-in will not work until its SHA-1 is added in Firebase."
+          fi
 
       - name: Build the APK
         working-directory: android

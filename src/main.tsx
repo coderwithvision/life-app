@@ -5,6 +5,8 @@ import './index.css';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { db } from './firebase';
 import { isNativeApp } from './lib/platform';
+import UpdateBanner from './components/UpdateBanner';
+import { startLiveUpdates } from './services/liveUpdate';
 
 // Lets CSS apply safe-area padding only inside the Android/iOS app
 if (isNativeApp()) {
@@ -83,8 +85,12 @@ async function testConnection() {
 }
 testConnection();
 
+// Live updates: confirm this version started fine (otherwise the updater rolls back to the previous one)
+startLiveUpdates();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
+    <UpdateBanner />
   </StrictMode>,
 );

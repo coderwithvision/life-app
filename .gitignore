@@ -25,3 +25,6 @@ ios/DerivedData/
 # Cloudflare Worker local files
 .wrangler/
 worker/.dev.vars
+
+# Live-update feed made by the build
+site/

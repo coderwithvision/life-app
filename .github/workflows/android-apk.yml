@@ -8,6 +8,15 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -60,7 +69,27 @@ jobs:
           echo "wrote .env.mobile with $(wc -l < .env.mobile) setting(s)"
 
       - name: Build the web app (bundled into the APK, no localhost)
-        run: npm run build:web:mobile
+        run: |
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr 'A-Z' 'a-z')
+          export VITE_UPDATE_URL="https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}/update"
+          echo "live-update feed: $VITE_UPDATE_URL"
+          npm run build:web:mobile
+
+      # Live updates: the same web build, zipped, is published to GitHub Pages. Phones that already have the app
+      # download it by themselves (no new APK needed) unless the native shell changed (see LIVE_UPDATES.md).
+      - name: Package the live update
+        run: |
+          VER="1.0.${GITHUB_RUN_NUMBER}"
+          mkdir -p site/update
+          (cd dist && zip -qr "../site/update/bundle-$VER.zip" . -x '.*')
+          VER="$VER" NATIVE="$(cat dist/native-id.txt)" BUILD="$GITHUB_RUN_NUMBER" NOTES="$(git log -1 --format=%s)" node -e '
+            const fs = require("fs");
+            const e = process.env;
+            fs.writeFileSync("site/update/version.json", JSON.stringify({ build: Number(e.BUILD), version: e.VER, url: "bundle-" + e.VER + ".zip", native: e.NATIVE, notes: e.NOTES.slice(0, 120) }));
+          '
+          echo '<!doctype html><meta charset="utf-8"><title>Life updates</title><p>Update feed for the Life app.</p>' > site/index.html
+          cat site/update/version.json
+          { echo "### Live update"; echo ""; echo "Version \`$VER\`, native shell \`$(cat dist/native-id.txt)\`. Phones with the app pick it up automatically."; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create the Android project if the repo does not have one
         run: '[ -d android ] || npx cap add android'
@@ -127,3 +156,20 @@ jobs:
           name: life-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  # Publishes the live-update feed. One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
+  # If that is not set up yet this job shows a warning and the APK above is unaffected.
+  pages:
+    needs: apk
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

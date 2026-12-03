@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['firestore.rules', '.github/workflows/deploy-firestore-rules.yml']
+    paths: ['firestore.rules', 'scripts/publish-rules.mjs', '.github/workflows/deploy-firestore-rules.yml']
 
 jobs:
   rules:
@@ -36,13 +36,9 @@ jobs:
       - name: Publish the rules
         if: steps.have.outputs.ok == 'true'
         env:
-          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
+          node scripts/publish-rules.mjs
           PROJECT=$(node -p "require('./firebase-applet-config.json').projectId")
           DB=$(node -p "require('./firebase-applet-config.json').firestoreDatabaseId || '(default)'")
-          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
-          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          printf '{"firestore":[{"database":"%s","rules":"firestore.rules"}]}' "$DB" > firebase.json
-          npx -y firebase-tools@latest deploy --only firestore --project "$PROJECT" --non-interactive
-          rm -f "$RUNNER_TEMP/sa.json" firebase.json
           { echo "### Firestore rules published"; echo ""; echo "Project \`$PROJECT\`, database \`$DB\`."; } >> "$GITHUB_STEP_SUMMARY"

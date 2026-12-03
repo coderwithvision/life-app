@@ -14,6 +14,7 @@ import { TASKS } from '../worker/src/tasks';
 import * as MM from '../src/utils/mindMap';
 import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
+import { buildOf, planUpdate } from '../src/utils/liveUpdatePlan';
 import { ALL_SET_CHIPS, PALETTE_2D, PALETTE_3D } from '../src/utils/mathPalette';
 import { buildPlan, parseSheetDate, parseSheetNumber, matchVehicleId } from '../src/utils/sheetMigration';
 
@@ -691,6 +692,18 @@ async function aiTests() {
   eq('nice ticks', [MP.niceTicks(-10, 10, 4), MP.niceTicks(0, 1, 5)], [[-10, -5, 0, 5, 10], [0, 0.2, 0.4, 0.6, 0.8, 1]]);
   eq('tick labels', [MP.formatTick(0), MP.formatTick(2.5), MP.formatTick(1e6), MP.formatTick(0.00001)], ['0', '2.5', '1e6', '1e-5']);
   eq('bad range gives no ticks', [MP.niceTicks(1, 1), MP.niceTicks(NaN, 3)], [[], []]);
+}
+
+
+// ---------- live updates: when to download, when to ask for a new APK ----------
+{
+  const feed = { build: 12, version: '1.0.12', url: 'bundle-1.0.12.zip', native: 'aaa' };
+  eq('build number from a version', [buildOf('1.0.12'), buildOf('builtin'), buildOf(''), buildOf('7')], [12, 0, 0, 7]);
+  eq('newer web code with the same shell is downloaded', planUpdate(feed, 10, 'aaa'), 'download');
+  eq('same or older build does nothing', [planUpdate(feed, 12, 'aaa'), planUpdate(feed, 13, 'aaa')], ['none', 'none']);
+  eq('different native shell asks for a fresh install', planUpdate(feed, 10, 'bbb'), 'needs-install');
+  eq('a broken feed is ignored', [planUpdate(null, 1, 'a'), planUpdate({}, 1, 'a'), planUpdate({ ...feed, build: NaN }, 1, 'aaa'), planUpdate({ ...feed, url: '' }, 1, 'aaa')], ['none', 'none', 'none', 'none']);
+  eq('already up to date shell wins over install notice', planUpdate({ ...feed, native: 'bbb' }, 12, 'aaa'), 'none');
 }
 
 // ---------- free scan service (Cloudflare Worker): auth, routing, AI call shape (fetch and AI are faked) ----------

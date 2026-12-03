@@ -100,3 +100,15 @@ From then on every change pushed to `main` builds a new APK automatically.
 - App shows a blank page or "can't connect" → it is still in live-reload mode. Do Step 1.
 - AI scan says it can't reach the server → finish Step 2, set `VITE_API_BASE_URL`, then rebuild the app. If it says "needs a one-time licence acceptance", do the licence step in Step 2.
 - Google sign-in fails on a cloud-built APK → add `DEBUG_KEYSTORE_B64` (Step 3), or add that build's SHA-1 in Firebase.
+
+## Publish rules automatically (one-time, free)
+
+`firestore.rules` is published to Firebase by the **Publish Firestore rules** workflow every time that file changes, so you never paste rules into the console.
+
+1. Firebase console, **Project settings** (gear), **Service accounts**, **Generate new private key**, **Generate key**. A `.json` file downloads.
+2. GitHub, your repo, **Settings**, **Secrets and variables**, **Actions**, **New repository secret**.
+   Name: `FIREBASE_SERVICE_ACCOUNT`. Value: open the downloaded file in Notepad, select everything, paste. Save.
+3. GitHub, **Actions**, **Publish Firestore rules**, **Run workflow**. Green means the rules are live.
+4. Delete the downloaded `.json` file from your PC afterwards. It is a key to your project; never share or commit it.
+
+If the key button is greyed out, an organisation policy blocks key creation. Tell me and I will use the manual paste instead.

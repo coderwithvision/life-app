@@ -1,0 +1,97 @@
+# Mind map and Math lab
+
+Both live under **Life** in the app (Mind map, Math lab).
+
+## After an update
+
+Everything happens online. Pushing to `main` builds the APK (the build installs the libraries and runs the checks itself, results are on the run page under "Checks").
+The Mind map saves to your database, so its rules must be published once: the **Publish Firestore rules** workflow does it (one-time key setup in `ONLINE_SETUP.md`, "Publish rules automatically"), or paste `firestore.rules` into Firebase console, Firestore Database, Rules, Publish.
+Without the rules the Mind map shows a "permission denied" hint. The Math lab needs nothing (it stores equations on the phone only).
+
+---
+
+## Mind map
+
+A free canvas of boxes joined by arrows.
+
+| Do this | What happens |
+| --- | --- |
+| Drag a box (hold with the mouse or finger) | Moves it. The position is saved when you let go. |
+| Drag empty space | Pans the canvas. |
+| Pinch, or mouse wheel | Zooms. |
+| Double-tap empty space | Adds a new box there. |
+| Double-tap a box (or press **Enter**) | Edit its text, note and colour. |
+| Drag the small handle on a box onto another box | Joins them (arrow goes from the first to the second). |
+| **Link to a child / parent** in the edit sheet | Joins to a box you pick next. |
+| **Delete** key | Removes the selected box. |
+| **Tab** | Adds a child to the selected box. |
+| **Ctrl+Z / Ctrl+Y** | Undo / redo (last 60 steps). |
+
+Rules (as in Thinkspace):
+
+* One parent can have many children.
+* One child can have two or more parents.
+* There is **no level rule**. A "level 3" box can be the parent of a "level 2" box. Loops are allowed.
+* Collapse a box to hide everything below it. A box stays visible if another visible parent still points to it.
+* **Move with children** drags a box together with everything under it.
+* **Tidy** lines the boxes up in layers when you want a clean layout.
+
+### How many boxes?
+
+Each map is one document in your database, so the limit is the size of that document, not a server.
+
+| | |
+| --- | --- |
+| Maps | As many as you like |
+| Boxes per map | Warning at **800**, comfortable up to **1,000**, hard stop at **1,500** |
+| Text per box | 200 characters (note: 1,000) |
+| Document size | stays under about 900 KB (Firestore's own limit is 1 MiB) |
+
+The screen only draws the boxes you can see, so a 1,000-box map stays smooth. If you need more, split it into several maps (for example one per project).
+
+---
+
+## Math lab
+
+Type equations and see them drawn. It works offline. Equations are remembered on the phone.
+
+* **2D graph**: drag to move, pinch to zoom. Tap the graph to place the start point of a differential equation.
+* **3D graph**: drag to turn, pinch to zoom. Wireframe and Sharper switches are under the graph.
+* Letters that are not x, y, z become **sliders** (for example `y = a*sin(b*x)` gives sliders for a and b).
+* The chips under the equations add pieces at the cursor (sin, ln, diff, integral...) or fill in a ready-made example (circle, sphere, torus, helix...).
+
+### What you can type
+
+| Kind | Example |
+| --- | --- |
+| Curve | `y = x^3 - 3x`, `sin(x)/x` |
+| Any x-y equation | `x^2 + y^2 = 9`, `x*y = 1` |
+| Shaded region | `y > x^2`, `x^2 + y^2 <= 9` |
+| Polar | `r = 1 + cos(theta)` |
+| Parametric (2D) | `(cos(t), sin(2*t))`, add `for t in [0, 4*pi]` for a range |
+| Differential equation | `y' = y - x` (slope field plus a solution through the point you tap) |
+| Area | `integral(x^2, x, 0, 3)` shades the area and shows its value |
+| Surface | `z = sin(x)*cos(y)` |
+| Solid | `x^2 + y^2 + z^2 = 9`, `(sqrt(x^2+y^2) - 3)^2 + z^2 = 1` |
+| 3D curve | `(cos(t), sin(t), t/3) for t in [0, 6*pi]` |
+| Parametric surface | `(3*cos(u)*sin(v), 3*sin(u)*sin(v), 3*cos(v))` |
+| Where equations meet | `x^2 + y^2 = 4 ; y = x` (points), `x^2+y^2+z^2 = 9 ; z = 1` (a curve), three equations (points) |
+
+Calculus is built in: `diff(f, x)` (derivative, add `, 2` for the second), `integral(f, x)` (antiderivative), `integral(f, x, a, b)` (number), `sum(f, k, 1, 10)`.
+The row shows what a derivative or antiderivative worked out to.
+
+Functions: sin cos tan sec csc cot asin acos atan sinh cosh tanh sqrt cbrt abs exp ln log10 log2 log(x, base) floor ceil round sign min max atan2. Constants: `pi`, `e`.
+`2x`, `3(x+1)`, `sinx` and `x^2` all work. A 2D equation typed in the 3D tab is stretched along z (for example `x^2 + y^2 = 4` becomes a cylinder).
+
+### What it can and cannot do
+
+**Can:** everything in the table above, with real numbers, in the window you choose.
+
+**Cannot:**
+
+* Solve in closed form. It draws solutions and finds numbers, it does not write "x = ...".
+* More than three variables (no 4D), and no complex numbers.
+* Find every antiderivative. Some (like `e^(x^2)`) have no formula. Use the numeric form `integral(f, x, a, b)` instead.
+* Guarantee that nothing is missed. It samples on a grid, so a very thin surface, a sharp spike, or a curve that only just touches another can be skipped. Zoom in or shrink the box to see more.
+* Draw outside the window or box. On a phone the 3D grid is about 90x90 for surfaces and 40x40x40 for solids (64 with **Sharper**).
+* Equation limits: up to 8 rows, and up to 3 equations joined with `;`.

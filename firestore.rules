@@ -204,6 +204,22 @@ service cloud.firestore {
       allow delete: if isSignedIn() && existing().userId == request.auth.uid;
     }
 
+    // Mind maps: one document per map (nodes and links live inside it)
+    function isValidMindMap(data) {
+      return data.title is string && data.title.size() <= 200 &&
+             data.userId == request.auth.uid &&
+             data.nodes is list && data.nodes.size() <= 1600 &&
+             data.links is list && data.links.size() <= 8000;
+    }
+
+    match /mindmaps/{mapId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidMindMap(incoming());
+      allow update: if isSignedIn() && existing().userId == request.auth.uid && isValidMindMap(incoming());
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
     match /renewals/{renewalId} {
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow get: if isSignedIn() && resource.data.userId == request.auth.uid;

@@ -11,7 +11,7 @@ const COLLECTIONS_BY_USER_ID_FIELD = [
   'vehicleServiceLogs', 'vehicleFuelLogs',
   'vehicle_tyre_logs', 'vehicle_pollution_logs', 'vehicle_accessory_logs', 'vehicle_parking_logs',
   'vehicle_insurance_logs', 'vehicle_roadside_logs', 'vehicle_service_logs', 'vehicle_bodyshop_logs',
-  'vehicle_fuel_logs',
+  'vehicle_fuel_logs', 'mindmaps',
 ];
 
 /** Collections where the document ID is the user's uid. */

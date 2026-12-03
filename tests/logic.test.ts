@@ -11,6 +11,10 @@ import { listEmoji, listAsText } from '../src/utils/listEmoji';
 import worker from '../worker/src/index';
 import { parseDataUrl, extractJson as wExtractJson, isRateLimited, corsHeaders, buildAllowedOrigins } from '../worker/src/lib';
 import { TASKS } from '../worker/src/tasks';
+import * as MM from '../src/utils/mindMap';
+import * as ME from '../src/utils/mathExpr';
+import * as MP from '../src/utils/mathPlot';
+import { ALL_SET_CHIPS, PALETTE_2D, PALETTE_3D } from '../src/utils/mathPalette';
 import { buildPlan, parseSheetDate, parseSheetNumber, matchVehicleId } from '../src/utils/sheetMigration';
 
 declare const process: any;
@@ -397,6 +401,297 @@ async function aiTests() {
   eq('empty list copies title only', listAsText('Empty', []), 'Empty');
 }
 
+
+// ---------- mind map: free graph, many parents, loops, limits ----------
+{
+  let d = MM.emptyMap();
+  const mk = (text: string, parentIds: string[] = [], pos?: { x: number; y: number }) => {
+    const r: any = MM.addNode(d, { text, parentIds, ...(pos || {}) });
+    if (r.error) throw new Error(r.error);
+    d = r.data;
+    return r.node.id as string;
+  };
+  const root = mk('Root');
+  const a = mk('A', [root]);
+  const b = mk('B', [root]);
+  const c = mk('C', [a, b]); // one child, two parents
+  const deep = mk('Deep', [c]); // level 3
+  eq('child with two parents', MM.parentsOf(d, c).sort(), [a, b].sort());
+  eq('children of root', MM.childrenOf(d, root).sort(), [a, b].sort());
+  eq('self link refused', MM.addLink(d, a, a).ok, false);
+  eq('duplicate link refused', MM.addLink(d, root, a).ok, false);
+  eq('unknown node refused', MM.addLink(d, root, 'nope').ok, false);
+  eq('closing a loop is detected', MM.wouldCloseLoop(d, deep, root), true);
+  const up = MM.addLink(d, deep, a); // a level-3 node becomes parent of a level-1 node
+  eq('deeper node can parent a shallower one', up.ok, true);
+  const looped = up.data;
+  eq('descendants survive a loop and exclude the node itself', [MM.descendants(looped, a).includes(a), MM.descendants(looped, a).sort()], [false, [c, deep].sort()]);
+  eq('first position puts child right of parent', (() => { const p = d.nodes.find(n => n.id === root)!, k = d.nodes.find(n => n.id === a)!; return k.x > p.x; })(), true);
+  eq('no two new children on top of each other', new Set(d.nodes.map(n => `${n.x},${n.y}`)).size, d.nodes.length);
+
+  // collapsing
+  const col = MM.updateNode(d, root, { collapsed: true });
+  eq('collapse hides everything below', [...MM.hiddenIds(col)].sort(), [a, b, c, deep].sort());
+  const col2 = MM.updateNode(MM.updateNode(d, a, { collapsed: true }), root, {});
+  eq('child with another open parent stays visible', [...MM.hiddenIds(col2)].sort(), [] as string[]);
+  const col3 = MM.updateNode(MM.updateNode(d, a, { collapsed: true }), b, { collapsed: true });
+  eq('hidden once every route is collapsed', [...MM.hiddenIds(col3)].sort(), [c, deep].sort());
+  const cyc = MM.addLink(MM.addLink(MM.emptyMap() as any, 'x', 'y').data, 'y', 'x');
+  eq('hiddenIds on empty map', MM.hiddenIds(MM.emptyMap()).size, 0);
+  let ring = MM.emptyMap();
+  ring = { nodes: [{ id: 'p', text: '', x: 0, y: 0, color: 'sky', collapsed: true }, { id: 'q', text: '', x: 0, y: 0, color: 'sky', collapsed: true }], links: [{ from: 'p', to: 'q' }, { from: 'q', to: 'p' }] };
+  eq('a collapsed loop keeps one node visible to reopen it', [...MM.hiddenIds(ring)], ['q']);
+
+  // removal
+  const gone = MM.removeNode(looped, c);
+  eq('removing a node removes its links', [gone.nodes.length, gone.links.some(l => l.from === c || l.to === c)], [d.nodes.length - 1, false]);
+  eq('removeLink', MM.removeLink(looped, deep, a).links.length, looped.links.length - 1);
+
+  // hit testing and arrows
+  const rn = d.nodes.find(n => n.id === root)!;
+  eq('hit test finds the node', [MM.hitNode(d, rn.x + 5, rn.y + 5), MM.hitNode(d, rn.x - 500, rn.y - 500)], [root, null]);
+  const e = MM.edgeEndpoints({ id: '1', text: '', x: 0, y: 0, color: 'sky' }, { id: '2', text: '', x: 400, y: 0, color: 'sky' })!;
+  eq('arrow leaves the box edges', [e.x1, e.x2, Math.round(e.y1)], [MM.NODE_W, 400, MM.NODE_H / 2]);
+  eq('overlapping boxes give no arrow', MM.edgeEndpoints({ id: '1', text: '', x: 0, y: 0, color: 'sky' }, { id: '2', text: '', x: 10, y: 5, color: 'sky' }), null);
+
+  // tidy layout
+  const t = MM.tidy(looped);
+  const pos = new Map(t.nodes.map(n => [n.id, n]));
+  eq('tidy: root left of its children', pos.get(root)!.x < pos.get(a)!.x && pos.get(root)!.x < pos.get(b)!.x, true);
+  eq('tidy: nothing overlaps', (() => { const seen = new Set<string>(); for (const n of t.nodes) { const k = `${n.x},${n.y}`; if (seen.has(k)) return false; seen.add(k); } return true; })(), true);
+  eq('tidy keeps all nodes and links', [t.nodes.length, t.links.length], [looped.nodes.length, looped.links.length]);
+  eq('tidy works on a pure loop', MM.tidy(ring).nodes.length, 2);
+
+  // limits
+  let big = MM.emptyMap();
+  for (let i = 0; i < 799; i++) big = (MM.addNode(big, { text: 'n' + i, x: i * 5, y: 0 }) as any).data;
+  eq('under the warning size', MM.limitState(big).level, 'ok');
+  big = (MM.addNode(big, { text: 'x', x: 0, y: 0 }) as any).data;
+  eq('800 nodes warns', MM.limitState(big).level, 'warn');
+  while (big.nodes.length < MM.HARD_NODE_LIMIT) big = (MM.addNode(big, { text: 'n', x: 0, y: 0 }) as any).data;
+  eq('1500 nodes is full and refuses more', [MM.limitState(big).level, 'error' in (MM.addNode(big, { text: 'z' }) as any)], ['full', true]);
+  eq('1000 realistic nodes fit well inside one document', (() => { let m = MM.emptyMap(); for (let i = 0; i < 1000; i++) m = (MM.addNode(m, { text: 'Idea number ' + i + ' with a normal sentence', x: i * 3, y: i }) as any).data; for (let i = 1; i < 1000; i++) m = MM.addLink(m, m.nodes[i - 1].id, m.nodes[i].id).data; return MM.estimateBytes(m) < MM.MAX_DOC_BYTES * 0.5; })(), true);
+
+  // cleaning data from the database
+  const dirty = MM.sanitize({ nodes: [{ id: 'a', text: 5, x: 'zz', y: 3, color: 'pink' }, { id: 'a' }, null, { id: 'b', text: 'ok', x: 1, y: 2, color: 'rose', collapsed: true }], links: [{ from: 'a', to: 'b' }, { from: 'a', to: 'b' }, { from: 'a', to: 'ghost' }, { from: 'b', to: 'b' }] });
+  eq('sanitize', [dirty.nodes.length, dirty.nodes[0].text, dirty.nodes[0].x, dirty.nodes[0].color, dirty.links.length, dirty.nodes[1].collapsed], [2, '5', 0, 'sky', 1, true]);
+  eq('sanitize of nothing', MM.sanitize(undefined), { nodes: [], links: [] });
+
+  // view fitting
+  const fv = MM.fitView(d.nodes, 400, 300);
+  eq('fit view puts every node on screen', d.nodes.every(n => n.x * fv.k + fv.x >= 0 && (n.x + MM.NODE_W) * fv.k + fv.x <= 400 && n.y * fv.k + fv.y >= 0 && (n.y + MM.NODE_H) * fv.k + fv.y <= 300), true);
+
+  // undo / redo
+  let h = MM.newHistory(MM.emptyMap());
+  const m1 = (MM.addNode(MM.emptyMap(), { text: 'one', x: 0, y: 0 }) as any).data;
+  h = MM.pushHistory(h, m1);
+  h = MM.pushHistory(h, MM.moveNodes(m1, [m1.nodes[0].id], 10, 20));
+  eq('history move', [h.present.nodes[0].x, h.present.nodes[0].y], [10, 20]);
+  h = MM.undo(h);
+  eq('undo', h.present.nodes[0].x, 0);
+  h = MM.redo(h);
+  eq('redo', h.present.nodes[0].x, 10);
+  h = MM.undo(MM.undo(MM.undo(h)));
+  eq('undo stops at the start', h.present.nodes.length, 0);
+}
+
+// ---------- Math lab: reading, differentiating, integrating and evaluating expressions ----------
+{
+  const ev = (text: string, vars: Record<string, number> = {}, args: string[] = ['x']) => {
+    const c = ME.compile(ME.prepare(text), args);
+    c.setParams(vars);
+    return c;
+  };
+  const near = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) <= tol * (1 + Math.abs(b));
+  const at = (text: string, x: number, vars: Record<string, number> = {}) => ev(text, vars).f(x);
+
+  eq('polynomial', at('2x^2+3x-1', 2), 13);
+  eq('implicit multiplication', [at('3sin(x)', Math.PI / 2), at('(x+1)(x-1)', 3), at('2(x+1)', 2), at('x sin(x)', Math.PI / 2) > 1.57], [3, 8, 6, true]);
+  eq('minus binds below power', [at('-x^2', 3), at('2^3^2', 0), at('x^-2', 2)], [-9, 512, 0.25]);
+  eq('constants and logs', [near(at('ln(e)', 0), 1), at('log(100)', 0), near(at('log(8,2)', 0), 3), near(at('2pi', 0), 2 * Math.PI)], [true, 2, true, true]);
+  eq('real cube roots', [at('(-8)^(1/3)', 0), near(at('(-8)^(2/3)', 0), 4), Number.isNaN(at('(-2)^0.5', 0))], [-2, true, true]);
+  eq('sinx shorthand and letters multiplied', [near(at('sinx', 1), Math.sin(1)), at('xx', 3), at('x*x', 3)], [true, 9, 9]);
+  eq('unicode symbols', [near(at('2π', 0), 2 * Math.PI), near(at('√(16)', 0), 4), at('x²', 3)], [true, true, 9]);
+  const par = ev('a*x+b');
+  par.setParams({ a: 2, b: 5 });
+  eq('parameters become sliders', [par.params, par.f(3)], [['a', 'b'], 11]);
+  par.setParams({ a: 10, b: 0 });
+  eq('parameters change without recompiling', par.f(3), 30);
+  const bad = (text: string) => { try { ME.prepare(text); return 'ok'; } catch (e: any) { return e instanceof ME.MathError ? 'MathError' : 'crash:' + e?.message; } };
+  eq('clear errors, no crashes', ['2+', '(x+1', 'foo(x)', 'sin x', '3 $ 4', '', 'x^', ')('].map(bad), ['MathError', 'MathError', 'MathError', 'MathError', 'MathError', 'MathError', 'MathError', 'MathError']);
+
+  // symbolic derivative agrees with a numeric one
+  const derivCases: Array<[string, number[]]> = [
+    ['x^3', [-2, 0.5, 3]], ['sin(x^2)', [0.3, 1.7]], ['exp(2x)', [-1, 0.4]], ['ln(x^2+1)', [-2, 1]], ['x*sin(x)', [0.5, 2]],
+    ['sin(x)/x', [0.7, 2]], ['sqrt(x^2+1)', [-1, 3]], ['x^x', [0.5, 2]], ['atan(x)', [-1, 2]], ['tan(x)', [0.3, 1]],
+    ['x*cosh(x)', [0.4, 1.3]], ['2^x', [-1, 2]], ['abs(x)', [-2, 3]], ['asin(x/2)', [-1, 0.8]], ['log(x,3)', [0.5, 4]],
+    ['1/(1+x^2)', [-1, 2]], ['e^(-x^2)', [-1, 0.5]], ['cbrt(x)', [2, 5]], ['sec(x)', [0.3, 1]], ['cot(x)', [0.5, 1.2]], ['atan2(x,2)', [0.5, 3]],
+  ];
+  for (const [text, xs] of derivCases) {
+    const d = ev(`diff(${text}, x)`);
+    const f = ev(text);
+    const ok = xs.every((x) => { const h = 1e-5; return near(d.f(x), (f.f(x + h) - f.f(x - h)) / (2 * h), 1e-4); });
+    eq('d/dx ' + text, ok, true);
+  }
+  eq('derivative text', [ME.toString(ME.prepare('diff(x^3, x)')), ME.toString(ME.prepare('diff(x^4, x, 2)')), ME.toString(ME.prepare('diff(5x, x)'))], ['3x^2', '12x^2', '5']);
+  const pd = ME.compile(ME.prepare('diff(x^2*y, y)'), ['x', 'y']);
+  eq('partial derivative', pd.f(3, 7), 9);
+  const pd2 = ME.compile(ME.prepare('diff(x^2*y+sin(y), y, 2)'), ['x', 'y']);
+  eq('second partial', near(pd2.f(3, 1), -Math.sin(1)), true);
+
+  // antiderivative: its derivative must give the integrand back
+  const intCases: Array<[string, number[]]> = [
+    ['x^2+3x', [-1, 2]], ['2x+1', [1]], ['(2x+1)^3', [0.5, 2]], ['sin(3x)', [0.4, 1]], ['cos(2x+1)', [0.2, 1.4]], ['exp(2x)', [0.3, 1]],
+    ['1/x', [0.5, 3]], ['1/(2x+1)', [0.5, 2]], ['sqrt(x)', [0.5, 4]], ['ln(x)', [0.5, 3]], ['1/(1+x^2)', [-1, 2]], ['1/(4+x^2)', [-1, 2]],
+    ['sin(x)^2', [0.4, 1.9]], ['cos(x)^2', [0.4, 1.9]], ['tan(x)', [0.3, 1]], ['x*(x+1)', [2]], ['3^x', [0.5, 2]], ['e^x', [0.5, 2]],
+    ['1/sqrt(1-x^2)', [0.2, 0.6]], ['1/x^2', [0.5, 2]], ['3x^2-2x+7', [1.2]], ['5', [2]], ['1/(x+3)^2', [1, 2]], ['sinh(x)', [0.5]], ['sec(x)', [0.3, 0.9]],
+  ];
+  for (const [text, xs] of intCases) {
+    let ok = true;
+    try {
+      const F = ev(`integral(${text}, x)`);
+      const f = ev(text);
+      ok = xs.every((x) => { const h = 1e-5; return near((F.f(x + h) - F.f(x - h)) / (2 * h), f.f(x), 1e-4); });
+    } catch { ok = false; }
+    eq('antiderivative of ' + text, ok, true);
+  }
+  eq('param inside an antiderivative', near((() => { const F = ev('integral(a*x^2, x)'); F.setParams({ a: 3 }); return F.f(2); })(), 8), true);
+  eq('hard integrals are refused politely', ['integral(x*sin(x), x)', 'integral(exp(-x^2), x)'].map(bad), ['MathError', 'MathError']);
+
+  // numeric integrals, sums, Leibniz
+  eq('definite integral', [near(at('integral(sin(x), x, 0, pi)', 0), 2), near(at('integral(x^2, x, 0, 3)', 0), 9), near(at('integral(exp(-x^2), x, -6, 6)', 0), Math.sqrt(Math.PI), 1e-6)], [true, true, true]);
+  eq('integral with a moving limit', [near(at('integral(t^2, t, 0, x)', 3), 9), near(at('integral(sin(t), t, 0, x)', Math.PI), 2)], [true, true]);
+  eq('sum', [at('sum(k^2, k, 1, 10)', 0), at('sum(1/2^k, k, 0, 40) ', 0) > 1.9999999], [385, true]);
+  {
+    const d = ev('diff(integral(sin(t), t, 0, x^2), x)');
+    const x = 1.3;
+    eq('derivative of an integral (Leibniz)', near(d.f(x), Math.sin(x * x) * 2 * x, 1e-5), true);
+  }
+  eq('integrate helper', [near(ME.integrate((x) => x * x, 0, 3), 9), Number.isNaN(ME.integrate((x) => 1 / x, -1, 1)) || !Number.isFinite(ME.integrate((x) => 1 / x, -1, 1))], [true, true]);
+  eq('free symbols skip bound variables', [...ME.freeSymbols(ME.parse('integral(a*t, t, 0, x)'))].sort(), ['a', 'x']);
+}
+
+
+// ---------- Math lab: reading rows, sampling, surfaces, systems ----------
+{
+  const close = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+  const kind = (t: string) => { const r = MP.parseRow(t); return r.ok ? `${r.dim}:${r.part.kind}` : 'error'; };
+  eq('classify 2D', [
+    kind('y = sin(x)'), kind('sin(x)'), kind('x^2 + y^2 = 9'), kind('r = 1 + cos(theta)'), kind('(cos(t), sin(2t))'),
+    kind('y > x^2'), kind("y' = y - x"), kind('integral(x^2, x, 0, 3)'), kind('x = 2'), kind('y = a*x + b'),
+  ], ['2:explicit', '2:explicit', '2:implicit2', '2:polar', '2:param2', '2:ineq2', '2:ode', '2:area', '2:implicit2', '2:explicit']);
+  eq('classify 3D', [
+    kind('z = x^2 - y^2'), kind('sin(x)*cos(y)'), kind('x^2 + y^2 + z^2 = 4'), kind('(cos(t), sin(t), t/3)'),
+    kind('(cos(u)*sin(v), sin(u)*sin(v), cos(v))'), kind('x^2+y^2=4 ; y = x'), kind('x^2+y^2+z^2=4 ; z = 1'), kind('x+y+z=1 ; x-y=0 ; z=2x'),
+  ], ['3:surface', '3:surface', '3:implicit3', '3:curve3', '3:psurface', '2:system', '3:system', '3:system']);
+  const errs = ['', 'y = ', 'z + 1', 'y = sin(t)', 'x^2 +', '(cos(u), sin(v))', 'a ; b ; c ; d', 'y > x ; y < 2'];
+  eq('bad rows never crash', errs.map((t) => { try { return MP.parseRow(t).ok === false; } catch { return 'crash'; } }), errs.map(() => true));
+  const pr = MP.parseRow('y = diff(x^3, x)');
+  eq('derivative is shown worked out', pr.ok && pr.derived, '3x^2');
+  const pa = MP.parseRow('y = a*x^2 + b');
+  eq('parameters found', pa.ok && pa.params, ['a', 'b']);
+  if (pa.ok && pa.part.kind === 'explicit') { pa.setParams({ a: 2, b: 3 }); eq('parameters change the curve', pa.part.f.f(2), 11); }
+  const rng = MP.parseRow('(cos(t), sin(t)) for t in [0, pi]');
+  eq('range suffix', rng.ok && rng.part.kind === 'param2' && close(rng.part.t1, Math.PI, 1e-9), true);
+  const ar = MP.parseRow('integral(x^2, x, 0, 3)');
+  eq('area under x^2 on [0,3] is 9', ar.ok && ar.part.kind === 'area' && close(MP.areaValue(ar.part), 9, 1e-4), true);
+
+  // 2D sampling
+  const lines = MP.sampleExplicit(Math.tan, -6, 6, 600, -7, 7);
+  eq('tan breaks at its asymptotes', lines.length >= 3 && lines.every((l) => l.every((v, i) => i % 2 === 0 || Math.abs(v) < 1e9)), true);
+  eq('1/x leaves a gap at 0', MP.sampleExplicit((x) => 1 / x, -5, 5, 400, -7, 7).length, 2);
+  eq('sqrt is empty for x<0', MP.sampleExplicit(Math.sqrt, -5, -1, 100, -7, 7).length, 0);
+  const segLen = (s: number[]) => { let t = 0; for (let i = 0; i < s.length; i += 4) t += Math.hypot(s[i + 2] - s[i], s[i + 3] - s[i + 1]); return t; };
+  const circ = MP.marchingSquares((x, y) => x * x + y * y - 4, { xmin: -3, xmax: 3, ymin: -3, ymax: 3 }, 120, 120);
+  eq('circle radius 2 has length 4*pi', close(segLen(circ), 4 * Math.PI, 0.01), true);
+  const saddle = MP.marchingSquares((x, y) => x * y, { xmin: -3, xmax: 3, ymin: -3, ymax: 3 }, 60, 60);
+  eq('xy=0 draws both axes', close(segLen(saddle), 12, 0.02), true);
+  const hyp = MP.marchingSquares((x, y) => x * x - y * y - 1, { xmin: -4, xmax: 4, ymin: -4, ymax: 4 }, 100, 100);
+  eq('hyperbola makes segments', hyp.length > 100, true);
+  const ode = MP.rk4Path((_x, y) => y, 0, 1, -2, 2);
+  eq('y\'=y through (0,1) follows e^x', close(ode[ode.length - 1], Math.exp(ode[ode.length - 2]), 1e-4) && close(ode[1], Math.exp(ode[0]), 1e-4), true);
+  const ode2 = MP.rk4Path((x, y) => y * y, 0, 1, -1, 3);
+  eq('blow-up stops cleanly', Number.isFinite(ode2[ode2.length - 1]) && ode2[ode2.length - 2] < 1.01, true);
+  eq('slope field has ticks', MP.slopeSegments((x, y) => x - y, { xmin: -5, xmax: 5, ymin: -5, ymax: 5 }, 10, 10, 30, 30).length, 11 * 11 * 4);
+  eq('inequality test', [MP.inequalityHolds(-1, '<'), MP.inequalityHolds(0, '<'), MP.inequalityHolds(0, '>='), MP.inequalityHolds(NaN, '<')], [true, false, true, false]);
+
+  // 3D
+  const B3 = { xmin: -2, xmax: 2, ymin: -2, ymax: 2, zmin: -2, zmax: 2 };
+  const sph = MP.marchingTets((x, y, z) => x * x + y * y + z * z - 1, B3, 40, 40, 40);
+  eq('unit sphere area is about 4*pi', close(MP.meshArea(sph), 4 * Math.PI, 0.03), true);
+  // outward orientation: normals point away from the origin
+  let outward = 0, total = 0;
+  for (let i = 0; i < sph.indices.length; i += 3) {
+    const a = sph.indices[i] * 3, b = sph.indices[i + 1] * 3, c = sph.indices[i + 2] * 3, P = sph.positions;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    total++; if (n[0] * P[a] + n[1] * P[a + 1] + n[2] * P[a + 2] > -1e-12) outward++;
+  }
+  eq('every sphere triangle faces outward', outward, total);
+  eq('vertices are shared (watertight-ish)', sph.positions.length / 3 < sph.indices.length * 0.7, true);
+  const torus = MP.marchingTets((x, y, z) => Math.pow(Math.hypot(x, y) - 1.5, 2) + z * z - 0.25, { xmin: -3, xmax: 3, ymin: -3, ymax: 3, zmin: -1, zmax: 1 }, 60, 60, 20);
+  eq('torus area is about 4*pi^2*R*r', close(MP.meshArea(torus), 4 * Math.PI * Math.PI * 1.5 * 0.5, 0.05), true);
+  eq('empty when nothing crosses', MP.marchingTets((x, y, z) => x * x + y * y + z * z + 1, B3, 10, 10, 10).indices.length, 0);
+  const plane = MP.surfaceGrid((x, y) => x + y, { xmin: -1, xmax: 1, ymin: -1, ymax: 1, zmin: -5, zmax: 5 }, 10, 10);
+  eq('plane z=x+y area is 4*sqrt(3)', close(MP.meshArea(plane), 4 * Math.sqrt(3), 1e-6), true);
+  const clipped = MP.surfaceGrid((x, y) => 1 / (x * x + y * y), { xmin: -2, xmax: 2, ymin: -2, ymax: 2, zmin: -3, zmax: 3 }, 40, 40);
+  eq('values above the z window are cut away', Array.from({ length: clipped.positions.length / 3 }, (_, i) => clipped.positions[i * 3 + 2]).every((z) => z <= 3), true);
+  const ps = MP.paramSurface((u, v) => Math.cos(u) * Math.sin(v), (u, v) => Math.sin(u) * Math.sin(v), (_u, v) => Math.cos(v), 0, 2 * Math.PI, 0, Math.PI, 60, 40);
+  eq('parametric sphere area is about 4*pi', close(MP.meshArea(ps), 4 * Math.PI, 0.02), true);
+  const helix = MP.sampleCurve3(Math.cos, Math.sin, (t) => t / 3, 0, 6 * Math.PI, 300);
+  eq('helix is one line', helix.length === 1 && helix[0].length === 301 * 3, true);
+
+  // systems
+  const sys2 = MP.parseRow('x^2 + y^2 = 4 ; y = x');
+  if (sys2.ok && sys2.part.kind === 'system') {
+    const pts = MP.solve2D(sys2.part.fns, { xmin: -5, xmax: 5, ymin: -5, ymax: 5 });
+    const r2 = Math.SQRT2;
+    eq('circle meets line at 2 points', pts.length === 2 && pts.every((p) => close(Math.abs(p[0]), r2, 1e-6) && close(p[0], p[1], 1e-6)), true);
+  } else eq('system 2D parsed', false, true);
+  const sysTan = MP.parseRow('y = x^2 ; y = 2x - 1');
+  if (sysTan.ok && sysTan.part.kind === 'system') {
+    const pts = MP.solve2D(sysTan.part.fns, { xmin: -5, xmax: 5, ymin: -5, ymax: 5 });
+    eq('a tangent line is allowed to be missed or found once', pts.length <= 1, true);
+  }
+  const sysParab = MP.parseRow('y = x^2 ; y = x + 2');
+  if (sysParab.ok && sysParab.part.kind === 'system') {
+    const pts = MP.solve2D(sysParab.part.fns, { xmin: -5, xmax: 5, ymin: -5, ymax: 5 }).sort((a, b) => a[0] - b[0]);
+    eq('parabola meets line at (-1,1) and (2,4)', pts.length === 2 && close(pts[0][0], -1, 1e-6) && close(pts[0][1], 1, 1e-6) && close(pts[1][0], 2, 1e-6) && close(pts[1][1], 4, 1e-6), true);
+  }
+  const sys3 = MP.parseRow('x^2 + y^2 + z^2 = 4 ; z = 1');
+  if (sys3.ok && sys3.part.kind === 'system') {
+    const r = MP.intersectCurve(sys3.part.fns, B3, 40);
+    // circle of radius sqrt(3) in the plane z = 1
+    let len = 0, zOk = true;
+    for (let i = 0; i < r.segments.length; i += 6) { len += Math.hypot(r.segments[i + 3] - r.segments[i], r.segments[i + 4] - r.segments[i + 1], r.segments[i + 5] - r.segments[i + 2]); if (Math.abs(r.segments[i + 2] - 1) > 0.05) zOk = false; }
+    eq('sphere cut by z=1 is a circle of length 2*pi*sqrt(3)', zOk && close(len, 2 * Math.PI * Math.sqrt(3), 0.06), true);
+  } else eq('system 3D parsed', false, true);
+  const sysPts = MP.parseRow('x^2 + y^2 + z^2 = 3 ; x = y ; z = 1');
+  if (sysPts.ok && sysPts.part.kind === 'system') {
+    const pts = MP.solve3D(sysPts.part.fns, B3, 40);
+    eq('sphere, plane and plane meet at (1,1,1) and (-1,-1,1)', pts.length === 2 && pts.every((p) => close(Math.abs(p[0]), 1, 1e-5) && close(p[0], p[1], 1e-5) && close(p[2], 1, 1e-5)), true);
+  } else eq('system 3D points parsed', false, true);
+  const lin = MP.parseRow('x + y + z = 6 ; x - y = 0 ; z = 2x');
+  if (lin.ok && lin.part.kind === 'system') {
+    const pts = MP.solve3D(lin.part.fns, { xmin: -4, xmax: 4, ymin: -4, ymax: 4, zmin: -4, zmax: 4 }, 30);
+    eq('three planes meet at one point (1.5,1.5,3)', pts.length === 1 && close(pts[0][0], 1.5, 1e-5) && close(pts[0][2], 3, 1e-5), true);
+  }
+  eq('newton gives up on no solution', MP.newton([(x) => x * x + 1], [1]), null);
+
+
+  // every ready-made example must read correctly and be the dimension it is listed under (a 2D equation in 3D is extended along z)
+  const badChips = ALL_SET_CHIPS().map((c) => { const r = MP.parseRow(c.text); return r.ok ? (r.dim === c.dim || (c.dim === 3 && r.dim === 2) ? '' : `${c.label}: wrong dim ${r.dim}`) : `${c.label}: ${r.error}`; }).filter(Boolean);
+  eq('all palette examples parse', badChips, []);
+  eq('palette has the main families', [PALETTE_2D, PALETTE_3D].map((p) => ['poly', 'log', 'calc', 'trig'].every((id) => p.some((g) => g.id === id) || (id === 'poly' && p.some((g) => g.id === 'surf')))), [true, true]);
+  // insert chips: the caret position must stay inside the inserted text
+  const badIns = [...PALETTE_2D, ...PALETTE_3D].flatMap((g) => g.chips).filter((c) => !c.set && (c.back || 0) > c.text.length).map((c) => c.label);
+  eq('insert chips keep the caret inside', badIns, []);
+
+  // axes
+  eq('nice ticks', [MP.niceTicks(-10, 10, 4), MP.niceTicks(0, 1, 5)], [[-10, -5, 0, 5, 10], [0, 0.2, 0.4, 0.6, 0.8, 1]]);
+  eq('tick labels', [MP.formatTick(0), MP.formatTick(2.5), MP.formatTick(1e6), MP.formatTick(0.00001)], ['0', '2.5', '1e6', '1e-5']);
+  eq('bad range gives no ticks', [MP.niceTicks(1, 1), MP.niceTicks(NaN, 3)], [[], []]);
+}
 
 // ---------- free scan service (Cloudflare Worker): auth, routing, AI call shape (fetch and AI are faked) ----------
 async function workerTests() {

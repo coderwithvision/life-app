@@ -28,10 +28,22 @@ jobs:
       - name: Install packages
         run: npm install --no-audit --no-fund
 
-      # Same checks you run on your PC. Does not stop the build while we are still tidying type errors.
+      # The same checks you would run on a PC. Does not stop the build, but the result is written on the run page.
       - name: Checks (types + logic tests)
-        run: npm run check
         continue-on-error: true
+        run: |
+          set +e
+          npm run check > check.log 2>&1
+          CODE=$?
+          cat check.log
+          {
+            echo "### Checks (types + logic tests)"
+            echo ""
+            if [ $CODE -eq 0 ]; then echo "All good."; else echo "**Problems found.** First lines:"; echo ""; echo '```'; grep -E "error TS|FAIL|failed|Error" check.log | head -40; echo '```'; fi
+            echo ""
+            tail -3 check.log | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $CODE
 
       - name: Write .env.mobile from repository settings
         env:

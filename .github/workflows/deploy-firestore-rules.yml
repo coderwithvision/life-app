@@ -1,0 +1,48 @@
+# Publishes firestore.rules to your Firebase project, so you never paste rules into the console.
+# Runs when firestore.rules changes on main, or by hand: Actions -> "Publish Firestore rules" -> Run workflow.
+# One-time setup: add the secret FIREBASE_SERVICE_ACCOUNT (see ONLINE_SETUP.md, "Publish rules automatically").
+name: Publish Firestore rules
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['firestore.rules', '.github/workflows/deploy-firestore-rules.yml']
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the secret
+        id: have
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::FIREBASE_SERVICE_ACCOUNT is not set yet, so the rules were not published. See ONLINE_SETUP.md."
+            { echo "### Rules were not published"; echo ""; echo "The secret \`FIREBASE_SERVICE_ACCOUNT\` is missing. Add it once (ONLINE_SETUP.md, 'Publish rules automatically') and run this workflow again."; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish the rules
+        if: steps.have.outputs.ok == 'true'
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          PROJECT=$(node -p "require('./firebase-applet-config.json').projectId")
+          DB=$(node -p "require('./firebase-applet-config.json').firestoreDatabaseId || '(default)'")
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          printf '{"firestore":[{"database":"%s","rules":"firestore.rules"}]}' "$DB" > firebase.json
+          npx -y firebase-tools@latest deploy --only firestore --project "$PROJECT" --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json" firebase.json
+          { echo "### Firestore rules published"; echo ""; echo "Project \`$PROJECT\`, database \`$DB\`."; } >> "$GITHUB_STEP_SUMMARY"

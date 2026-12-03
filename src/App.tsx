@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import * as LucideIcons from 'lucide-react';
 import { 
   Plus, 
@@ -77,6 +77,9 @@ import { remindersEnabled, setRemindersEnabled, remindersSupported, ensurePermis
 import { toDate as toDateSafe } from './utils/todayLogic';
 import { success as hapticSuccess, thud as hapticThud } from './utils/haptics';
 import MoreView from './components/MoreView';
+import MindMapView from './components/MindMapView';
+// The maths screen pulls in a 3D library, so it is only loaded when opened.
+const MathLab = lazy(() => import('./components/MathLab'));
 import { signOut } from 'firebase/auth';
 import { auth } from './firebase';
 import { appSignOut } from './lib/nativeAuth';
@@ -861,7 +864,7 @@ const calculateTaskFrequency = (task: Task, allTasks: Task[]): string | null => 
   return `${avgDaysBetween}d`;
 };
 
-type Tab = 'today' | 'more' | 'tasks' | 'routines' | 'credit' | 'expenses' | 'analytics' | 'lists' | 'vault' | 'renewals' | 'calories' | 'vehicle' | 'inventory' | 'battery';
+type Tab = 'today' | 'more' | 'tasks' | 'routines' | 'credit' | 'expenses' | 'analytics' | 'lists' | 'vault' | 'renewals' | 'calories' | 'vehicle' | 'inventory' | 'battery' | 'mindmap' | 'mathlab';
 
 // Bottom-bar groups: each group holds related modules, shown as chips under the header.
 type GroupId = 'today' | 'tasks' | 'money' | 'life' | 'more';
@@ -877,11 +880,13 @@ const MODULES: Record<string, { label: string; feature: AppFeature | null }> = {
   inventory: { label: 'Inventory', feature: 'inventory' },
   battery: { label: 'Battery', feature: 'battery' },
   lists: { label: 'Lists', feature: 'lists' },
+  mindmap: { label: 'Mind map', feature: null },
+  mathlab: { label: 'Math lab', feature: null },
 };
 const GROUP_MODULES: Record<'tasks' | 'money' | 'life', Tab[]> = {
   tasks: ['tasks', 'routines', 'analytics'],
   money: ['expenses', 'credit'],
-  life: ['renewals', 'calories', 'vehicle', 'inventory', 'battery', 'lists'],
+  life: ['renewals', 'calories', 'vehicle', 'inventory', 'battery', 'lists', 'mindmap', 'mathlab'],
 };
 const groupOf = (tab: Tab): GroupId => {
   if (tab === 'today' || tab === 'more') return tab;
@@ -889,7 +894,7 @@ const groupOf = (tab: Tab): GroupId => {
   for (const g of ['tasks', 'money', 'life'] as const) if (GROUP_MODULES[g].includes(tab)) return g;
   return 'today';
 };
-const TAB_TITLES: Partial<Record<Tab, string>> = { today: 'Today', more: 'More', tasks: 'Tasks', routines: 'Routines', analytics: 'Growth', expenses: 'Finance', credit: 'Calculators', renewals: 'Renewals', calories: 'Nutrition', vehicle: 'Vehicle', inventory: 'Inventory', battery: 'Battery', lists: 'Lists', vault: 'Tasks' };
+const TAB_TITLES: Partial<Record<Tab, string>> = { today: 'Today', more: 'More', tasks: 'Tasks', routines: 'Routines', analytics: 'Growth', expenses: 'Finance', credit: 'Calculators', renewals: 'Renewals', calories: 'Nutrition', vehicle: 'Vehicle', inventory: 'Inventory', battery: 'Battery', lists: 'Lists', mindmap: 'Mind map', mathlab: 'Math lab', vault: 'Tasks' };
 type TimeRange = 'today' | 'yesterday' | 'week' | 'month' | 'year' | 'custom';
 
 export default function App() {
@@ -1629,6 +1634,14 @@ export default function App() {
           )}
           {activeTab === 'battery' && (
             <BatteryTab />
+          )}
+          {activeTab === 'mindmap' && (
+            <MindMapView />
+          )}
+          {activeTab === 'mathlab' && (
+            <Suspense fallback={<p className="text-[13px] text-slate-400 px-1">Loading the Math lab…</p>}>
+              <MathLab />
+            </Suspense>
           )}
         </div>
       </main>

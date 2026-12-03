@@ -844,8 +844,8 @@ export function VehicleTab() {
                     tyreLogs.map(l => (
                       <div key={l.id} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-2 shadow-2xs">
                         <div>
-                          <p className="font-bold text-slate-800">FL: {l.frontLeftPsi} | FR: {l.frontRightPsi} | RL: {l.rearLeftPsi} | RR: {l.rearRightPsi} PSI</p>
-                          <p className="text-[10px] text-slate-400">{l.logDate} {l.notes ? `• ${l.notes}` : ''}</p>
+                          <p className="font-bold text-slate-800">{l.tyrePressurePsi} PSI</p>
+                          <p className="text-[10px] text-slate-400">{String(l.logTimestamp || '').slice(0, 10)} • {sym}{l.pricePaid}</p>
                         </div>
                         <button onClick={() => handleDeleteSubLog('vehicle_tyre_logs', l.id)} className="text-slate-400 hover:text-red-600 p-1 cursor-pointer">
                           <Trash2 size={13} />
@@ -898,8 +898,8 @@ export function VehicleTab() {
                     accessoryLogs.map(l => (
                       <div key={l.id} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-2 shadow-2xs">
                         <div>
-                          <p className="font-bold text-slate-800">{l.accessoryName} ({l.category})</p>
-                          <p className="text-[10px] text-slate-400">{l.purchaseDate} • {sym}{l.cost} {l.vendor ? `• ${l.vendor}` : ''}</p>
+                          <p className="font-bold text-slate-800">{l.description}</p>
+                          <p className="text-[10px] text-slate-400">{l.purchaseDate} • {sym}{l.price} {l.source ? `• ${l.source}` : ''}</p>
                         </div>
                         <button onClick={() => handleDeleteSubLog('vehicle_accessory_logs', l.id)} className="text-slate-400 hover:text-red-600 p-1 cursor-pointer">
                           <Trash2 size={13} />
@@ -925,8 +925,8 @@ export function VehicleTab() {
                     parkingLogs.map(l => (
                       <div key={l.id} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-2 shadow-2xs">
                         <div>
-                          <p className="font-bold text-slate-800">{l.location} ({l.durationHours} hrs)</p>
-                          <p className="text-[10px] text-slate-400">{l.parkingDate} • {sym}{l.cost}</p>
+                          <p className="font-bold text-slate-800">{l.location}</p>
+                          <p className="text-[10px] text-slate-400">{String(l.logTimestamp || '').slice(0, 10)} • {sym}{l.pricePaid}</p>
                         </div>
                         <button onClick={() => handleDeleteSubLog('vehicle_parking_logs', l.id)} className="text-slate-400 hover:text-red-600 p-1 cursor-pointer">
                           <Trash2 size={13} />
@@ -952,8 +952,8 @@ export function VehicleTab() {
                     insuranceLogs.map(l => (
                       <div key={l.id} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-2 shadow-2xs">
                         <div>
-                          <p className="font-bold text-slate-800">{l.provider} (Exp: {l.expiryDate})</p>
-                          <p className="text-[10px] text-slate-400">Policy: {l.policyNumber || 'N/A'} • {sym}{l.premiumCost}</p>
+                          <p className="font-bold text-slate-800">{l.insuranceCompany} (Valid to: {l.validUptoDate})</p>
+                          <p className="text-[10px] text-slate-400">Renewed {l.renewalDate} • {sym}{l.price}</p>
                         </div>
                         <button onClick={() => handleDeleteSubLog('vehicle_insurance_logs', l.id)} className="text-slate-400 hover:text-red-600 p-1 cursor-pointer">
                           <Trash2 size={13} />
@@ -1006,8 +1006,8 @@ export function VehicleTab() {
                     serviceLogs.map(l => (
                       <div key={l.id} className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-2 shadow-2xs">
                         <div>
-                          <p className="font-bold text-slate-800">{l.serviceType} ({l.serviceCenter || 'Center N/A'})</p>
-                          <p className="text-[10px] text-slate-400">{l.serviceDate} • {sym}{l.cost}</p>
+                          <p className="font-bold text-slate-800">{l.remarks || 'Service'} ({l.location || 'Place N/A'})</p>
+                          <p className="text-[10px] text-slate-400">{String(l.logTimestamp || '').slice(0, 10)} • {l.odometerReading} km • {sym}{l.price}</p>
                         </div>
                         <button onClick={() => handleDeleteSubLog('vehicle_service_logs', l.id)} className="text-slate-400 hover:text-red-600 p-1 cursor-pointer">
                           <Trash2 size={13} />

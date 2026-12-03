@@ -143,7 +143,7 @@ export default function MathLab() {
         const k = p.part.kind;
         if (mode === '2d' && p.dim === 3) problem = 'This one is 3D. Open the 3D tab to see it.';
         if (mode === '3d' && p.dim === 2 && !(k === 'explicit' || k === 'implicit2')) problem = 'This one is flat (2D). Open the 2D tab to see it.';
-      } else problem = p.error;
+      } else problem = (p as { error: string }).error;
       return { row: r, p, problem };
     });
   }, [rows, mode]);

@@ -50,7 +50,8 @@ export default function Auth() {
         setError(`This address (${window.location.hostname}) is not allowed to sign in yet. In Firebase console > Authentication > Settings > Authorized domains, add "${window.location.hostname}". (${code})`);
       } else {
         console.warn('Sign-in failed:', err);
-        setError(`Authentication failed. Please try again.${code ? ` (${code})` : ''}`);
+        const detail = code || String(msg || '').replace(/\s+/g, ' ').slice(0, 120);
+        setError(`Authentication failed. Please try again.${detail ? ` (${detail})` : ''}`);
       }
     } finally {
       isSigningInRef.current = false;

@@ -1,0 +1,27 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+!.env.mobile.example
+
+# Native build output & signing secrets (never commit these)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/key.properties
+*.jks
+*.keystore
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+*.p12
+*.mobileprovision
+
+# Cloudflare Worker local files
+.wrangler/
+worker/.dev.vars

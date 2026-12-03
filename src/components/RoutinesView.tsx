@@ -1,0 +1,590 @@
+import React, { useState, useMemo, useCallback } from 'react';
+import { 
+  Clock, 
+  Plus, 
+  CheckCircle2, 
+  Sparkles, 
+  ArrowUp, 
+  ArrowDown, 
+  CalendarDays, 
+  Edit3, 
+  Play, 
+  RotateCcw,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  ListTodo,
+  Star,
+  Trophy,
+  Zap,
+  Flame,
+  Award,
+  Search
+} from 'lucide-react';
+import { format, isSameDay, startOfDay, endOfDay, endOfMonth } from 'date-fns';
+import { Routine, Task, Tag, TaskType } from '../types';
+import { taskService } from '../services/dataService';
+import { success, tap } from '../utils/haptics';
+
+const ROUTINE_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6'];
+
+interface RoutinesViewProps {
+  routines: Routine[];
+  tasks: Task[];
+  tags: Tag[];
+  userId: string;
+  onOpenNewRoutineModal: () => void;
+  onEditRoutine: (routine: Routine) => void;
+}
+
+// Helper to convert "HH:mm" to minutes from midnight
+function timeToMinutes(timeStr?: string): number {
+  if (!timeStr) return 0;
+  const [hours, minutes] = timeStr.split(':').map(Number);
+  return (hours || 0) * 60 + (minutes || 0);
+}
+
+// Helper to convert minutes from midnight to 12-hour AM/PM string
+function minutesTo12Hour(mins: number): string {
+  const totalMins = (mins % 1440 + 1440) % 1440;
+  const h24 = Math.floor(totalMins / 60);
+  const m = Math.floor(totalMins % 60);
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  const mStr = m < 10 ? `0${m}` : `${m}`;
+  return `${h12}:${mStr} ${period}`;
+}
+
+// Helper to extract numeric target time in minutes for ascending sort
+function getTaskTargetMinutes(task: Task): number {
+  if (task.targetTimeMinutes !== undefined && !isNaN(task.targetTimeMinutes)) {
+    return task.targetTimeMinutes;
+  }
+  if (task.targetTime) {
+    const match = task.targetTime.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+    if (match) {
+      let hrs = parseInt(match[1], 10);
+      const mins = parseInt(match[2], 10);
+      const ampm = match[3]?.toUpperCase();
+      if (ampm === 'PM' && hrs < 12) hrs += 12;
+      if (ampm === 'AM' && hrs === 12) hrs = 0;
+      return hrs * 60 + mins;
+    }
+  }
+  if (task.dueDate) {
+    let d: Date | null = null;
+    if (task.dueDate.toDate && typeof task.dueDate.toDate === 'function') d = task.dueDate.toDate();
+    else if (task.dueDate instanceof Date) d = task.dueDate;
+    else if (task.dueDate?.seconds) d = new Date(task.dueDate.seconds * 1000);
+    else d = new Date(task.dueDate);
+    if (d && !isNaN(d.getTime())) {
+      return d.getHours() * 60 + d.getMinutes();
+    }
+  }
+  if (task.routineOrder !== undefined) {
+    return task.routineOrder * 10;
+  }
+  return 99999;
+}
+
+// Helper to determine if a task is due TODAY (pending OR completed today)
+function isTaskDueToday(task: Task, today = new Date()): boolean {
+  if (task.deleted) return false;
+
+  const todayEnd = endOfDay(today);
+
+  // If completed, check if it was completed TODAY so it stays visible as striked-off
+  if (task.status === 'completed') {
+    if (!task.completedAt) return false;
+    let compDate: Date | null = null;
+    if (task.completedAt.toDate && typeof task.completedAt.toDate === 'function') compDate = task.completedAt.toDate();
+    else if (task.completedAt instanceof Date) compDate = task.completedAt;
+    else if (task.completedAt?.seconds) compDate = new Date(task.completedAt.seconds * 1000);
+    else compDate = new Date(task.completedAt);
+
+    if (compDate && !isNaN(compDate.getTime())) {
+      return isSameDay(today, compDate);
+    }
+    return false;
+  }
+
+  // Check recurring configuration
+  if (task.type === TaskType.RECURRING && task.recurrence) {
+    const rec = task.recurrence;
+    if (rec.type === 'interval') {
+      const interval = rec.interval || 1;
+      const unit = rec.unit || 'days';
+      if (unit === 'days' && interval === 1) return true; // Daily recurring
+    }
+
+    if (rec.type === 'weekly' && rec.weekDays && rec.weekDays.length > 0) {
+      const dayMap = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa'];
+      const todayDayStr = dayMap[today.getDay()];
+      if (rec.weekDays.includes(todayDayStr)) return true;
+      return false; // Not due on this weekday
+    }
+
+    if (rec.type === 'end-of-month') {
+      const lastDay = endOfMonth(today);
+      if (isSameDay(today, lastDay)) return true;
+    }
+  }
+
+  // Check due date if explicitly set
+  if (task.dueDate) {
+    let d: Date | null = null;
+    if (task.dueDate.toDate && typeof task.dueDate.toDate === 'function') d = task.dueDate.toDate();
+    else if (task.dueDate instanceof Date) d = task.dueDate;
+    else if (task.dueDate?.seconds) d = new Date(task.dueDate.seconds * 1000);
+    else d = new Date(task.dueDate);
+
+    if (d && !isNaN(d.getTime())) {
+      return d <= todayEnd;
+    }
+  }
+
+  // Default: pending one-time tasks without a due date belong to active focus
+  if (task.type === TaskType.ONE_TIME && !task.dueDate) {
+    return true;
+  }
+
+  return false;
+}
+
+// Preset Candy-Crush theme colors for milestone levels
+const CANDY_THEMES = [
+  {
+    bgGradient: 'from-pink-600 via-rose-500 to-purple-600',
+    border: 'border-pink-400',
+    glow: 'shadow-[0_0_15px_rgba(236,72,153,0.4)]',
+    badgeBg: 'bg-pink-950/80 text-pink-300 border-pink-700/60',
+    accentColor: 'text-pink-400',
+    buttonGradient: 'from-pink-500 to-rose-600 hover:from-pink-600 hover:to-rose-700',
+    icon: Flame
+  },
+  {
+    bgGradient: 'from-amber-500 via-orange-500 to-yellow-500',
+    border: 'border-amber-400',
+    glow: 'shadow-[0_0_15px_rgba(245,158,11,0.4)]',
+    badgeBg: 'bg-amber-950/80 text-amber-300 border-amber-700/60',
+    accentColor: 'text-amber-400',
+    buttonGradient: 'from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700',
+    icon: Star
+  },
+  {
+    bgGradient: 'from-indigo-600 via-purple-600 to-violet-600',
+    border: 'border-indigo-400',
+    glow: 'shadow-[0_0_15px_rgba(99,102,241,0.4)]',
+    badgeBg: 'bg-indigo-950/80 text-indigo-300 border-indigo-700/60',
+    accentColor: 'text-indigo-400',
+    buttonGradient: 'from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700',
+    icon: Zap
+  },
+  {
+    bgGradient: 'from-emerald-500 via-teal-500 to-cyan-600',
+    border: 'border-emerald-400',
+    glow: 'shadow-[0_0_15px_rgba(16,185,129,0.4)]',
+    badgeBg: 'bg-emerald-950/80 text-emerald-300 border-emerald-700/60',
+    accentColor: 'text-emerald-400',
+    buttonGradient: 'from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700',
+    icon: Award
+  },
+  {
+    bgGradient: 'from-cyan-500 via-blue-600 to-indigo-600',
+    border: 'border-cyan-400',
+    glow: 'shadow-[0_0_15px_rgba(6,182,212,0.4)]',
+    badgeBg: 'bg-cyan-950/80 text-cyan-300 border-cyan-700/60',
+    accentColor: 'text-cyan-400',
+    buttonGradient: 'from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700',
+    icon: Trophy
+  }
+];
+
+const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
+  routines,
+  tasks,
+  tags,
+  userId,
+  onOpenNewRoutineModal,
+  onEditRoutine
+}) => {
+  // Store expanded routine IDs (allows expanding multiple or toggling in place)
+  const [expandedRoutineIds, setExpandedRoutineIds] = useState<string[]>([]);
+  const [isUpdatingSchedule, setIsUpdatingSchedule] = useState<Record<string, boolean>>({});
+  const [scheduleFeedback, setScheduleFeedback] = useState<Record<string, string>>({});
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState<Record<string, boolean>>({});
+  const [orderedTasksMap, setOrderedTasksMap] = useState<Record<string, Task[]>>({});
+
+  const today = useMemo(() => new Date(), []);
+  const todayFormatted = useMemo(() => format(today, 'EEEE, MMM d'), [today]);
+
+  // Map each routine to its tasks due TODAY (sorted strictly ascending by time)
+  const routineTodayTasksMap = useMemo(() => {
+    const map: Record<string, Task[]> = {};
+    routines.forEach(routine => {
+      let filtered = tasks.filter(t => t.routineId === routine.id && isTaskDueToday(t, today));
+      filtered = filtered.sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b));
+      map[routine.id] = filtered;
+    });
+    return map;
+  }, [routines, tasks, today]);
+
+  // Filter routines to ONLY show those with AT LEAST ONE task due today
+  const activeTodayRoutines = useMemo(() => {
+    return routines
+      .filter(routine => {
+        const todayTasks = routineTodayTasksMap[routine.id] || [];
+        if (todayTasks.length === 0) return false;
+        if (searchQuery && !routine.title.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (a.startTime && b.startTime) {
+          return timeToMinutes(a.startTime) - timeToMinutes(b.startTime);
+        }
+        if (a.startTime) return -1;
+        if (b.startTime) return 1;
+        return (a.order ?? 0) - (b.order ?? 0);
+      });
+  }, [routines, routineTodayTasksMap, searchQuery]);
+
+  const toggleRoutineExpand = useCallback((routineId: string) => {
+    setExpandedRoutineIds(prev => 
+      prev.includes(routineId) ? prev.filter(id => id !== routineId) : [...prev, routineId]
+    );
+  }, []);
+
+  // OPTIMISTIC LOCAL STATE TOGGLE (0ms response time for instant mobile UI feel!)
+  const handleToggleTaskComplete = useCallback(async (task: Task) => {
+    const isCompleted = task.status === 'completed';
+    const nextStatus = isCompleted ? 'pending' : 'completed';
+    const now = new Date();
+
+    // 1. Instantly update local state without waiting for Firestore network roundtrip!
+    setOrderedTasksMap(prev => {
+      const routineId = task.routineId || '';
+      const currentList = prev[routineId] || routineTodayTasksMap[routineId] || [];
+      return {
+        ...prev,
+        [routineId]: currentList.map(t => 
+          t.id === task.id ? { ...t, status: nextStatus, completedAt: isCompleted ? null : now } : t
+        )
+      };
+    });
+
+    // 2. Perform Firestore write in the background
+    try {
+      if (isCompleted) {
+        await taskService.updateTask(task.id, {
+          status: 'pending',
+          completedAt: null
+        });
+      } else {
+        await taskService.completeTask(task.id, task);
+      }
+    } catch (err) {
+      console.error("Failed to toggle task completion status:", err);
+    }
+  }, [routineTodayTasksMap]);
+
+  const handleMoveTask = useCallback((routineId: string, routineTasks: Task[], fromIndex: number, toIndex: number) => {
+    if (fromIndex < 0 || toIndex < 0 || toIndex >= routineTasks.length) return;
+    const newTasks = [...routineTasks];
+    const [moved] = newTasks.splice(fromIndex, 1);
+    newTasks.splice(toIndex, 0, moved);
+
+    setOrderedTasksMap(prev => ({
+      ...prev,
+      [routineId]: newTasks
+    }));
+  }, []);
+
+  const handleAutoSchedule = useCallback(async (routine: Routine, routineTasks: Task[]) => {
+    setIsUpdatingSchedule(prev => ({ ...prev, [routine.id]: true }));
+    setScheduleFeedback(prev => ({ ...prev, [routine.id]: '' }));
+
+    try {
+      if (routineTasks.length === 0) {
+        setScheduleFeedback(prev => ({ ...prev, [routine.id]: "No tasks due today found linked to this routine." }));
+        return;
+      }
+
+      const sortedTasks = [...routineTasks].sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b));
+
+      const startMins = routine.startTime ? timeToMinutes(routine.startTime) : 360;
+      const endMins = routine.endTime ? timeToMinutes(routine.endTime) : (startMins + 60);
+      
+      let totalDuration = endMins - startMins;
+      if (totalDuration <= 0) totalDuration += 1440;
+
+      const count = sortedTasks.length;
+      const intervalMinutes = totalDuration / count;
+
+      const updatedTasks: Task[] = [];
+
+      for (let i = 0; i < count; i++) {
+        const task = sortedTasks[i];
+        const calcMins = Math.round(startMins + (i + 1) * intervalMinutes);
+        const formattedTarget = minutesTo12Hour(calcMins);
+
+        await taskService.updateTask(task.id, {
+          targetTime: formattedTarget,
+          targetTimeMinutes: calcMins,
+          routineOrder: i
+        });
+
+        updatedTasks.push({
+          ...task,
+          targetTime: formattedTarget,
+          targetTimeMinutes: calcMins,
+          routineOrder: i
+        });
+      }
+
+      setOrderedTasksMap(prev => ({
+        ...prev,
+        [routine.id]: updatedTasks.sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b))
+      }));
+
+      const stepStr = intervalMinutes >= 1 
+        ? `${intervalMinutes.toFixed(1)} min` 
+        : `${Math.round(intervalMinutes * 60)} sec`;
+
+      setScheduleFeedback(prev => ({
+        ...prev,
+        [routine.id]: `Auto-scheduled ${count} tasks at ${stepStr} intervals (${minutesTo12Hour(startMins)} — ${minutesTo12Hour(endMins)})!`
+      }));
+    } catch (err: any) {
+      console.error(err);
+      setScheduleFeedback(prev => ({ ...prev, [routine.id]: "Failed to auto schedule tasks. Please try again." }));
+    } finally {
+      setIsUpdatingSchedule(prev => ({ ...prev, [routine.id]: false }));
+    }
+  }, []);
+
+  const handleUpdateSchedule = useCallback(async (routine: Routine, routineTasks: Task[]) => {
+    setIsUpdatingSchedule(prev => ({ ...prev, [routine.id]: true }));
+    setScheduleFeedback(prev => ({ ...prev, [routine.id]: '' }));
+
+    try {
+      if (routineTasks.length === 0) {
+        setScheduleFeedback(prev => ({ ...prev, [routine.id]: "No tasks to update." }));
+        return;
+      }
+
+      const startMins = routine.startTime ? timeToMinutes(routine.startTime) : 360;
+      const endMins = routine.endTime ? timeToMinutes(routine.endTime) : (startMins + 60);
+      
+      let totalDuration = endMins - startMins;
+      if (totalDuration <= 0) totalDuration += 1440;
+
+      const count = routineTasks.length;
+      const intervalMinutes = totalDuration / count;
+
+      const updatedTasks: Task[] = [];
+
+      for (let i = 0; i < count; i++) {
+        const task = routineTasks[i];
+        const calcMins = Math.round(startMins + (i + 1) * intervalMinutes);
+        const formattedTarget = minutesTo12Hour(calcMins);
+
+        await taskService.updateTask(task.id, {
+          targetTime: formattedTarget,
+          targetTimeMinutes: calcMins,
+          routineOrder: i
+        });
+
+        updatedTasks.push({
+          ...task,
+          targetTime: formattedTarget,
+          targetTimeMinutes: calcMins,
+          routineOrder: i
+        });
+      }
+
+      setOrderedTasksMap(prev => ({
+        ...prev,
+        [routine.id]: updatedTasks.sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b))
+      }));
+
+      setScheduleFeedback(prev => ({
+        ...prev,
+        [routine.id]: `Updated target times for all ${count} tasks in ascending order!`
+      }));
+    } catch (err: any) {
+      console.error(err);
+      setScheduleFeedback(prev => ({ ...prev, [routine.id]: "Failed to update schedule. Please try again." }));
+    } finally {
+      setIsUpdatingSchedule(prev => ({ ...prev, [routine.id]: false }));
+    }
+  }, []);
+
+  // ---------- view model ----------
+  const nowDate = new Date();
+  const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const tasksOf = (routine: Routine): Task[] => {
+    // Manual order (after a move or optimistic tick) wins; otherwise earliest first.
+    return orderedTasksMap[routine.id] ? [...orderedTasksMap[routine.id]] : [...(routineTodayTasksMap[routine.id] || [])];
+  };
+  const stats = activeTodayRoutines.map((r, i) => {
+    const list = tasksOf(r);
+    const done = list.filter(t => t.status === 'completed').length;
+    return { routine: r, list, done, total: list.length, color: ROUTINE_COLORS[i % ROUTINE_COLORS.length] };
+  });
+  const totalAll = stats.reduce((a, x) => a + x.total, 0);
+  const doneAll = stats.reduce((a, x) => a + x.done, 0);
+  const pendingAll = stats
+    .flatMap(x => x.list.filter(t => t.status !== 'completed').map(t => ({ t, x })))
+    .sort((p, q) => getTaskTargetMinutes(p.t) - getTaskTargetMinutes(q.t));
+  const nextUp = pendingAll.find(p => getTaskTargetMinutes(p.t) >= nowMins - 15) || pendingAll[0] || null;
+  const inWindow = stats.find(x => x.routine.startTime && x.routine.endTime &&
+    nowMins >= timeToMinutes(x.routine.startTime) && nowMins <= timeToMinutes(x.routine.endTime) && x.done < x.total);
+  const selected = stats.find(x => x.routine.id === selectedId) || inWindow || stats.find(x => x.done < x.total) || stats[0] || null;
+  const showSchedule = selected ? !!scheduleOpen[selected.routine.id] : false;
+
+  const ringSize = 64, ringR = 27, ringC = 2 * Math.PI * ringR;
+  const allPct = totalAll === 0 ? 0 : doneAll / totalAll;
+
+  const complete = (task: Task) => { if (task.status !== 'completed') success(); else tap(); handleToggleTaskComplete(task); };
+
+  return (
+    <div className="w-full max-w-2xl mx-auto space-y-3 pb-4">
+      {/* Header: today's progress */}
+      <div className="bg-gradient-to-br from-indigo-600 to-fuchsia-600 text-white rounded-2xl p-4 shadow-sm flex items-center gap-4">
+        <div className="relative shrink-0" style={{ width: ringSize, height: ringSize }}>
+          <svg width={ringSize} height={ringSize} className="-rotate-90">
+            <circle cx={ringSize / 2} cy={ringSize / 2} r={ringR} fill="none" stroke="rgba(255,255,255,.25)" strokeWidth="7" />
+            <circle cx={ringSize / 2} cy={ringSize / 2} r={ringR} fill="none" stroke="#fff" strokeWidth="7" strokeLinecap="round"
+              strokeDasharray={ringC} strokeDashoffset={ringC * (1 - allPct)} style={{ transition: 'stroke-dashoffset .6s ease' }} />
+          </svg>
+          <span className="absolute inset-0 flex items-center justify-center text-[15px] font-black">{doneAll}/{totalAll}</span>
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-[12px] font-bold text-white/70">{todayFormatted}</p>
+          <h2 className="text-lg font-black leading-tight">
+            {totalAll === 0 ? 'No routines today' : doneAll === totalAll ? 'All routines done!' : `${totalAll - doneAll} step${totalAll - doneAll === 1 ? '' : 's'} to go`}
+          </h2>
+          <p className="text-[13px] text-white/80 truncate">{stats.length} routine{stats.length === 1 ? '' : 's'} active</p>
+        </div>
+        <button onClick={onOpenNewRoutineModal} aria-label="New routine" className="w-10 h-10 rounded-xl bg-white text-indigo-700 flex items-center justify-center active:scale-90 transition shrink-0">
+          <Plus className="w-5 h-5" />
+        </button>
+      </div>
+
+      {stats.length === 0 ? (
+        <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-8 text-center">
+          <Trophy className="w-9 h-9 text-amber-400 mx-auto" />
+          <p className="text-[15px] font-black text-slate-800 mt-2">Nothing scheduled today</p>
+          <p className="text-[13px] text-slate-400 mt-1 max-w-xs mx-auto">Routines appear here on the days their tasks are due.</p>
+          <button onClick={onOpenNewRoutineModal} className="mt-3 bg-slate-900 text-white font-bold text-[14px] rounded-xl px-4 py-2.5">New routine</button>
+        </div>
+      ) : (
+        <>
+          {/* Next up */}
+          {nextUp && (
+            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-3.5 flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0"><Zap className="w-5 h-5" /></div>
+              <div className="flex-1 min-w-0">
+                <p className="text-[12px] font-bold text-amber-600">Next up{nextUp.t.targetTime ? ` · ${nextUp.t.targetTime}` : ''}</p>
+                <p className="text-[15px] font-black text-slate-900 truncate">{nextUp.t.title}</p>
+                <p className="text-[12px] text-slate-400 truncate">{nextUp.x.routine.title} · {nextUp.t.duration || 1} min</p>
+              </div>
+              <button onClick={() => complete(nextUp.t)} className="px-3.5 py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-bold flex items-center gap-1 active:scale-95 transition">
+                <Check className="w-4 h-4" /> Done
+              </button>
+            </div>
+          )}
+
+          {/* Routine chips */}
+          <div className="flex gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1 pb-1">
+            {stats.map(x => {
+              const on = selected?.routine.id === x.routine.id;
+              const pct = x.total === 0 ? 0 : (x.done / x.total) * 100;
+              return (
+                <button key={x.routine.id} onClick={() => setSelectedId(x.routine.id)}
+                  className={`shrink-0 rounded-2xl border px-3 py-2 text-left min-w-[8.5rem] transition-colors ${on ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-100 text-slate-700 shadow-sm'}`}>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: x.color }} />
+                    <span className="text-[13px] font-bold truncate max-w-[7rem]">{x.routine.title}</span>
+                  </span>
+                  <span className={`block text-[12px] font-semibold mt-0.5 ${on ? 'text-white/70' : 'text-slate-400'}`}>
+                    {x.done}/{x.total}{x.routine.startTime ? ` · ${minutesTo12Hour(timeToMinutes(x.routine.startTime))}` : ''}
+                  </span>
+                  <span className={`block h-1 rounded-full mt-1.5 overflow-hidden ${on ? 'bg-white/20' : 'bg-slate-100'}`}>
+                    <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: x.color, transition: 'width .5s ease' }} />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Selected routine: timeline */}
+          {selected && (
+            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-3.5">
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-[16px] font-black text-slate-900 truncate">{selected.routine.title}</h3>
+                  <p className="text-[12px] text-slate-400 font-semibold flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    {selected.routine.startTime
+                      ? `${minutesTo12Hour(timeToMinutes(selected.routine.startTime))}${selected.routine.endTime ? ` – ${minutesTo12Hour(timeToMinutes(selected.routine.endTime))}` : ''}`
+                      : 'No time window set'}
+                  </p>
+                </div>
+                <button onClick={() => setScheduleOpen(o => ({ ...o, [selected.routine.id]: !o[selected.routine.id] }))}
+                  className={`px-2.5 py-1.5 rounded-lg text-[12px] font-bold flex items-center gap-1 ${showSchedule ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
+                  <Sparkles className="w-3.5 h-3.5" /> Schedule
+                </button>
+                <button onClick={() => onEditRoutine(selected.routine)} aria-label="Edit routine" className="p-2 rounded-lg bg-slate-100 text-slate-600"><Edit3 className="w-4 h-4" /></button>
+              </div>
+
+              {showSchedule && (
+                <div className="mt-2.5 bg-indigo-50/60 border border-indigo-100 rounded-xl p-2.5">
+                  <p className="text-[12px] text-slate-500">Spread target times evenly across the routine window.</p>
+                  <div className="flex gap-2 mt-2">
+                    <button onClick={() => handleAutoSchedule(selected.routine, selected.list)} disabled={isUpdatingSchedule[selected.routine.id] || selected.list.length === 0}
+                      className="flex-1 py-2 rounded-lg bg-indigo-600 text-white text-[13px] font-bold disabled:opacity-40 flex items-center justify-center gap-1.5"><Play className="w-3.5 h-3.5 fill-current" /> Auto schedule</button>
+                    <button onClick={() => handleUpdateSchedule(selected.routine, selected.list)} disabled={isUpdatingSchedule[selected.routine.id] || selected.list.length === 0}
+                      className="flex-1 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-[13px] font-bold disabled:opacity-40 flex items-center justify-center gap-1.5"><RotateCcw className="w-3.5 h-3.5" /> Re-space</button>
+                  </div>
+                  {scheduleFeedback[selected.routine.id] && <p className="text-[12px] text-indigo-700 mt-2 flex items-start gap-1.5"><Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />{scheduleFeedback[selected.routine.id]}</p>}
+                </div>
+              )}
+
+              <ol className="relative mt-3 ml-1">
+                <span className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-slate-100" />
+                {selected.list.map((task, i) => {
+                  const done = task.status === 'completed';
+                  const at = getTaskTargetMinutes(task);
+                  const late = !done && task.targetTime && at < nowMins - 15;
+                  return (
+                    <li key={task.id} className="relative flex items-center gap-3 py-1.5">
+                      <button onClick={() => complete(task)} aria-label={done ? 'Mark as not done' : 'Mark done'}
+                        className={`relative z-10 w-8 h-8 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${done ? 'bg-emerald-500 border-emerald-500 text-white scale-95' : late ? 'bg-amber-50 border-amber-300 text-transparent' : 'bg-white border-slate-200 text-transparent active:border-emerald-400'}`}>
+                        <Check className="w-4 h-4" strokeWidth={3.5} />
+                      </button>
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-[14px] font-semibold truncate ${done ? 'line-through text-slate-300' : 'text-slate-800'}`}>{task.title}</p>
+                        <p className="text-[12px] text-slate-400 font-medium">{task.targetTime || 'No time'} · {task.duration || 1} min{late ? ' · running late' : ''}</p>
+                      </div>
+                      <div className="flex flex-col shrink-0">
+                        <button onClick={() => handleMoveTask(selected.routine.id, selected.list, i, i - 1)} disabled={i === 0} aria-label="Move up" className="p-0.5 text-slate-300 disabled:opacity-20 active:text-slate-600"><ArrowUp className="w-3.5 h-3.5" /></button>
+                        <button onClick={() => handleMoveTask(selected.routine.id, selected.list, i, i + 1)} disabled={i === selected.list.length - 1} aria-label="Move down" className="p-0.5 text-slate-300 disabled:opacity-20 active:text-slate-600"><ArrowDown className="w-3.5 h-3.5" /></button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+export const RoutinesView = React.memo(RoutinesViewComponent);
+export default RoutinesView;

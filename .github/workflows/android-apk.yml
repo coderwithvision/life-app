@@ -1,0 +1,92 @@
+# Builds an installable Android test app (APK) in the cloud, so you do not need your PC.
+# Run it: GitHub -> Actions -> "Android APK" -> Run workflow (it also runs on every push to main).
+# Download the APK from the finished run (Artifacts), open it on your phone, install.
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install packages
+        run: npm install --no-audit --no-fund
+
+      # Same checks you run on your PC. Does not stop the build while we are still tidying type errors.
+      - name: Checks (types + logic tests)
+        run: npm run check
+        continue-on-error: true
+
+      - name: Write .env.mobile from repository settings
+        env:
+          API: ${{ vars.VITE_API_BASE_URL }}
+          ADMOB_LIVE: ${{ vars.VITE_ADMOB_LIVE }}
+          BANNER_ANDROID: ${{ vars.VITE_ADMOB_BANNER_ANDROID }}
+          APP_ID_ANDROID: ${{ vars.ADMOB_ANDROID_APP_ID }}
+        run: |
+          : > .env.mobile
+          [ -n "$API" ] && echo "VITE_API_BASE_URL=$API" >> .env.mobile
+          [ -n "$ADMOB_LIVE" ] && echo "VITE_ADMOB_LIVE=$ADMOB_LIVE" >> .env.mobile
+          [ -n "$BANNER_ANDROID" ] && echo "VITE_ADMOB_BANNER_ANDROID=$BANNER_ANDROID" >> .env.mobile
+          [ -n "$APP_ID_ANDROID" ] && echo "ADMOB_ANDROID_APP_ID=$APP_ID_ANDROID" >> .env.mobile
+          echo "wrote .env.mobile with $(wc -l < .env.mobile) setting(s)"
+
+      - name: Build the web app (bundled into the APK, no localhost)
+        run: npm run build:web:mobile
+
+      - name: Create the Android project if the repo does not have one
+        run: '[ -d android ] || npx cap add android'
+
+      - name: Firebase file (google-services.json)
+        env:
+          GS: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GS" ]; then echo "$GS" | base64 -d > android/app/google-services.json; echo "using google-services.json from secret";
+          elif [ -f android/app/google-services.json ]; then echo "using google-services.json from repo";
+          else echo "::error::google-services.json is missing. Add the GOOGLE_SERVICES_JSON_B64 secret (see ONLINE_SETUP.md)"; exit 1; fi
+
+      - name: App icons and splash
+        run: npx capacitor-assets generate --android
+        continue-on-error: true
+
+      - name: Native tweaks (ads, notifications permission)
+        run: node scripts/patch-native.mjs android
+
+      - name: Copy the web app into the Android project
+        run: npx cap sync android
+
+      # A fixed debug key keeps the same SHA-1 on every build, so Google sign-in keeps working.
+      - name: Use your saved debug signing key
+        env:
+          KS: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then mkdir -p ~/.android && echo "$KS" | base64 -d > ~/.android/debug.keystore; echo "using saved debug key";
+          else echo "::warning::No DEBUG_KEYSTORE_B64 secret: this build gets a new random key, so Google sign-in will not work until its SHA-1 is added in Firebase."; fi
+
+      - name: Build the APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: life-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

@@ -1,0 +1,348 @@
+{
+  "entities": {
+    "Goal": {
+      "title": "Goal",
+      "description": "High-level objectives that projects or tasks can contribute to.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "tags"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Groups of tasks that may belong to a goal.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "goalId": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "tags"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Individual work items, can be one-time or recurring.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["one-time", "recurring"] },
+        "priority": { "type": "string", "enum": ["-2", "-1", "0", "1", "2"] },
+        "frequency": { "type": "string", "description": "Frequency for recurring tasks (e.g., daily, weekly)" },
+        "recurrenceType": { "type": "string", "enum": ["strict", "completion"] },
+        "trackingType": { "type": "string", "enum": ["tick", "batch log", "time log"] },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "projectId": { "type": "string" },
+        "goalId": { "type": "string" },
+        "routineId": { "type": "string" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "duration": { "type": "number", "description": "Time spent in minutes" },
+        "dueDate": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["pending", "completed"] },
+        "userId": { "type": "string" },
+        "history": { "type": "object", "description": "Mapping of date strings to values" },
+        "notes": { "type": "string", "description": "Notes and updates for the task" },
+        "timestampedNotes": { "type": "array", "items": { "type": "object" }, "description": "List of timestamped notes" }
+      },
+      "required": ["title", "type", "priority", "tags", "duration", "status", "userId"]
+    },
+    "UserList": {
+      "title": "UserList",
+      "description": "Custom user registers for managing inventories, people, etc.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "items": { "type": "array", "items": { "$ref": "#/entities/ListItem" } }
+      }
+    },
+    "ListItem": {
+      "title": "ListItem",
+      "description": "An entry within a UserList.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "content": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "order": { "type": "number" }
+      }
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Financial entry, either income or expense.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "amount": { "type": "number" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "date": { "type": "string", "format": "date-time" },
+        "note": { "type": "string" },
+        "userId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "goalId": { "type": "string" }
+      },
+      "required": ["title", "type", "amount", "tags", "date", "userId"]
+    },
+    "Tag": {
+      "title": "Tag",
+      "description": "Represents a life sphere.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "color": { "type": "string" },
+        "icon": { "type": "string" },
+        "userId": { "type": "string" }
+      },
+      "required": ["name", "color"]
+    },
+    "Routine": {
+      "title": "Routine",
+      "description": "A set of recurrent tasks to be completed in a specific order.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "userId": { "type": "string" }
+      },
+      "required": ["title", "userId"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User preferences like currency and enabled features.",
+      "type": "object",
+      "properties": {
+        "currency": { "type": "string" },
+        "currencySymbol": { "type": "string" },
+        "enabledFeatures": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["currency", "currencySymbol"]
+    },
+    "Renewal": {
+      "title": "Renewal",
+      "description": "Documents and cards with expiry dates like credit cards, licenses, insurance policies, and their renewal lifecycle history.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "issuer": { "type": "string" },
+        "holderName": { "type": "string" },
+        "documentNumber": { "type": "string" },
+        "expiryDate": { "type": "string" },
+        "issueDate": { "type": "string" },
+        "customFields": { "type": "array" },
+        "notes": { "type": "string" },
+        "frontImageUrl": { "type": "string" },
+        "backImageUrl": { "type": "string" },
+        "pdfUrl": { "type": "string" },
+        "pdfFileName": { "type": "string" },
+        "uploadType": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "renewalHistory": { "type": "array" },
+        "lastRenewedAt": { "type": "string" },
+        "renewalCount": { "type": "number" }
+      },
+      "required": ["title", "category", "expiryDate", "userId"]
+    },
+    "Meal": {
+      "title": "Meal",
+      "description": "Calorie management meal entries.",
+      "type": "object",
+      "properties": {
+        "mealName": { "type": "string" },
+        "calories": { "type": "number" },
+        "mealType": { "type": "string" },
+        "dateTime": { "type": "string", "format": "date-time" },
+        "notes": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mealName", "calories", "dateTime", "userId"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Registered vehicles in the garage.",
+      "type": "object",
+      "properties": {
+        "vehicleName": { "type": "string" },
+        "registrationNumber": { "type": "string" },
+        "vehicleType": { "type": "string" },
+        "fuelType": { "type": "string" },
+        "makeYear": { "type": "number" },
+        "odometerReading": { "type": "number" },
+        "insuranceExpiryDate": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "vinNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "rcDocumentUrl": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleName", "registrationNumber", "userId"]
+    },
+    "VehicleSubLog": {
+      "title": "VehicleSubLog",
+      "description": "Maintenance and operation log records for a vehicle.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string" },
+        "userId": { "type": "string" },
+        "logTimestamp": { "type": "string" },
+        "location": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleId", "userId"]
+    },
+    "BatteryDevice": {
+      "title": "BatteryDevice",
+      "description": "Battery operated device.",
+      "type": "object",
+      "properties": {
+        "deviceName": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceName", "userId"]
+    },
+    "BatteryReplacement": {
+      "title": "BatteryReplacement",
+      "description": "Battery replacement history entry.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "userId"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Tracked item in home or workshop inventory.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "userId"]
+    },
+    "InventoryUser": {
+      "title": "InventoryUser",
+      "description": "User associated with inventory tracking.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "userId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "userId"]
+    }
+  },
+  "firestore": {
+    "goals": {
+      "schema": "Goal",
+      "description": "User high-level life goals."
+    },
+    "projects": {
+      "schema": "Project",
+      "description": "User projects."
+    },
+    "tasks": {
+      "schema": "Task",
+      "description": "User tasks."
+    },
+    "transactions": {
+      "schema": "Transaction",
+      "description": "User financial transactions."
+    },
+    "tags": {
+      "schema": "Tag",
+      "description": "Universal spheres of life identifiers."
+    },
+    "settings": {
+      "schema": "UserSettings",
+      "description": "User account settings."
+    },
+    "lists": {
+      "schema": "UserList",
+      "description": "Custom user lists for inventory, persons, etc."
+    },
+    "routines": {
+      "schema": "Routine",
+      "description": "User routines."
+    },
+    "renewals": {
+      "schema": "Renewal",
+      "description": "User recurring document and card renewals."
+    },
+    "meals": {
+      "schema": "Meal",
+      "description": "User calorie and meal tracking entries."
+    },
+    "vehicles": {
+      "schema": "Vehicle",
+      "description": "User registered vehicles."
+    },
+    "vehicle_tyre_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle tyre pressure logs."
+    },
+    "vehicle_pollution_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle pollution test records."
+    },
+    "vehicle_accessory_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle accessory purchase logs."
+    },
+    "vehicle_parking_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle parking records."
+    },
+    "vehicle_insurance_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle insurance renewal records."
+    },
+    "vehicle_roadside_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle roadside assistance logs."
+    },
+    "vehicle_service_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle service and maintenance records."
+    },
+    "vehicle_bodyshop_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle body shop repair records."
+    },
+    "vehicle_fuel_logs": {
+      "schema": "VehicleSubLog",
+      "description": "Vehicle refuel logs."
+    },
+    "batteryDevices": {
+      "schema": "BatteryDevice",
+      "description": "Battery devices."
+    },
+    "batteryReplacements": {
+      "schema": "BatteryReplacement",
+      "description": "Battery replacement logs."
+    },
+    "inventoryItems": {
+      "schema": "InventoryItem",
+      "description": "Inventory items."
+    },
+    "inventoryUsers": {
+      "schema": "InventoryUser",
+      "description": "Inventory users."
+    }
+  }
+}

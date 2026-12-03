@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Life Management OS</title>
+    <meta name="description" content="A comprehensive life tracking app integrating tasks, projects, goals, and expenses with visual life-sphere analytics." />
+    <meta property="og:title" content="Life Management OS" />
+    <meta property="og:description" content="A comprehensive life tracking app integrating tasks, projects, goals, and expenses with visual life-sphere analytics." />
+    
+    <!-- PWA Web App Manifest -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#0f172a" />
+
+    <!-- Apple iOS PWA Capabilities & Meta Tags -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Life" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+
+    <script>
+      (function() {
+        var isIgnored = function(msg) {
+          if (!msg) return false;
+          var str = '';
+          try {
+            if (typeof msg === 'object') {
+              str = (msg.message || '') + ' ' + (msg.code || '') + ' ' + (msg.stack || '') + ' ' + (msg.name || '');
+            } else {
+              str = String(msg);
+            }
+          } catch(e) {
+            str = String(msg || '');
+          }
+          return str.indexOf('Pending promise was never set') !== -1 ||
+                 str.indexOf('auth/popup-closed-by-user') !== -1 ||
+                 str.indexOf('auth/cancelled-popup-request') !== -1 ||
+                 str.indexOf('WebSocket') !== -1 ||
+                 str.indexOf('@vite/client') !== -1 ||
+                 str.indexOf('vite:ws') !== -1;
+        };
+
+        window.addEventListener('unhandledrejection', function(event) {
+          if (isIgnored(event.reason)) {
+            event.preventDefault();
+            if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+            else if (event.stopPropagation) event.stopPropagation();
+            return true;
+          }
+        }, true);
+
+        window.addEventListener('error', function(event) {
+          if (isIgnored(event.message) || isIgnored(event.error) || (event.filename && event.filename.indexOf('@vite/client') !== -1)) {
+            event.preventDefault();
+            if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+            else if (event.stopPropagation) event.stopPropagation();
+            return true;
+          }
+        }, true);
+
+        var origError = console.error;
+        console.error = function() {
+          for (var i = 0; i < arguments.length; i++) {
+            if (isIgnored(arguments[i])) {
+              return;
+            }
+          }
+          origError.apply(console, arguments);
+        };
+
+        var origWarn = console.warn;
+        console.warn = function() {
+          for (var i = 0; i < arguments.length; i++) {
+            if (isIgnored(arguments[i])) {
+              return;
+            }
+          }
+          origWarn.apply(console, arguments);
+        };
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,13 @@
+# Free scan service. Deployed by .github/workflows/deploy-scan-worker.yml (or: cd worker && npx wrangler deploy)
+name = "life-scan"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+# Workers AI: free allowance of about 10,000 "neurons" a day, no card needed.
+[ai]
+binding = "AI"
+
+[vars]
+# Extra website origins allowed to call this service (comma separated). The phone apps are always allowed.
+ALLOWED_ORIGINS = ""
+RATE_LIMIT_PER_MINUTE = "20"

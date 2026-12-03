@@ -1,0 +1,53 @@
+# Deploys the free scan service (the "worker" folder) to Cloudflare. No card needed.
+# Run it: GitHub -> Actions -> "Deploy scan service" -> Run workflow (it also runs when worker/ changes on main).
+# The run summary shows the service address: put it in the repository variable VITE_API_BASE_URL.
+name: Deploy scan service
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - 'firebase-applet-config.json'
+      - '.github/workflows/deploy-scan-worker.yml'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the Cloudflare secrets exist
+        env:
+          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$T" ] || [ -z "$A" ]; then
+            echo "::error::Add the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see ONLINE_SETUP.md, Step 2)."
+            exit 1
+          fi
+
+      - name: Deploy
+        id: deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: deploy
+
+      - name: Show the address
+        env:
+          URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          {
+            echo "### Scan service deployed"
+            echo ""
+            echo "Address: \`$URL\`"
+            echo ""
+            echo "1. Open \`$URL/healthz\` in a browser: it should say **ok**."
+            echo "2. Repository Settings, Secrets and variables, Actions, Variables: set \`VITE_API_BASE_URL\` to \`$URL\` (no slash at the end)."
+            echo "3. Run the **Android APK** workflow again."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -36,6 +36,7 @@ export default function MoreView({ email, onSettings, onReplayTour, remindersAva
           <p className="text-[14px] font-bold text-slate-800 break-all">{email}</p>
         </div>
       )}
+      <UpdateStatus />
       <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
         <Row icon={<SettingsIcon className="w-4.5 h-4.5" />} label="Settings" hint="Modules, currency, categories" onClick={onSettings} />
         {remindersAvailable && (
@@ -57,7 +58,6 @@ export default function MoreView({ email, onSettings, onReplayTour, remindersAva
         )}
         <Row icon={<Sparkles className="w-4.5 h-4.5" />} label="App tour" hint="Replay the intro to features and navigation" onClick={onReplayTour} />
       </div>
-      <UpdateStatus />
       <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
         <Row icon={<LogOut className="w-4.5 h-4.5" />} label="Log out" onClick={onLogout} />
         <Row icon={<Trash2 className="w-4.5 h-4.5" />} label="Delete account and data" hint="Removes everything permanently" onClick={onDeleteAccount} danger />

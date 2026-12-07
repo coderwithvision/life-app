@@ -14,7 +14,7 @@ import { TASKS } from '../worker/src/tasks';
 import * as MM from '../src/utils/mindMap';
 import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
-import { buildOf, planUpdate } from '../src/utils/liveUpdatePlan';
+import { buildOf, downloadUrls, planUpdate } from '../src/utils/liveUpdatePlan';
 import { ALL_SET_CHIPS, PALETTE_2D, PALETTE_3D } from '../src/utils/mathPalette';
 import { buildPlan, parseSheetDate, parseSheetNumber, matchVehicleId } from '../src/utils/sheetMigration';
 
@@ -741,6 +741,8 @@ async function aiTests() {
   const feed = { build: 12, version: '1.0.12', url: 'bundle-1.0.12.zip', native: 'aaa' };
   eq('build number from a version', [buildOf('1.0.12'), buildOf('builtin'), buildOf(''), buildOf('7')], [12, 0, 0, 7]);
   eq('newer web code with the same shell is downloaded', planUpdate(feed, 10, 'aaa'), 'download');
+  eq('download addresses: main first, then https mirrors, no duplicates', downloadUrls({ url: 'bundle-1.0.5.zip', mirrors: ['https://cdn.example/b.zip', 'http://insecure/b.zip', 'https://cdn.example/b.zip'] }, 'https://x.io/u/'), ['https://x.io/u/bundle-1.0.5.zip', 'https://cdn.example/b.zip']);
+  eq('download addresses without mirrors', downloadUrls({ url: 'bundle-1.0.5.zip' }, 'https://x.io/u'), ['https://x.io/u/bundle-1.0.5.zip']);
   eq('same or older build does nothing', [planUpdate(feed, 12, 'aaa'), planUpdate(feed, 13, 'aaa')], ['none', 'none']);
   eq('different native shell asks for a fresh install', planUpdate(feed, 10, 'bbb'), 'needs-install');
   eq('a broken feed is ignored', [planUpdate(null, 1, 'a'), planUpdate({}, 1, 'a'), planUpdate({ ...feed, build: NaN }, 1, 'aaa'), planUpdate({ ...feed, url: '' }, 1, 'aaa')], ['none', 'none', 'none', 'none']);

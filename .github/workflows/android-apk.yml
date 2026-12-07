@@ -9,7 +9,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -82,10 +82,45 @@ jobs:
           VER="1.0.${GITHUB_RUN_NUMBER}"
           mkdir -p site/update
           (cd dist && zip -qr "../site/update/bundle-$VER.zip" . -x '.*')
-          VER="$VER" NATIVE="$(cat dist/native-id.txt)" BUILD="$GITHUB_RUN_NUMBER" NOTES="$(git log -1 --format=%s)" node -e '
+          echo "$VER" > ver.txt
+          ls -l site/update
+
+      # A second copy of the zip on a public CDN (jsDelivr serves files of this public repo), used by phones
+      # when GitHub Pages cannot be downloaded from. Best effort: the build goes on if this step fails.
+      - name: Publish a mirror copy of the live update
+        continue-on-error: true
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(cat ver.txt)
+          REPO_URL="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          rm -rf mirror
+          if git clone -q --depth 1 --branch live-update "$REPO_URL" mirror 2>/dev/null; then
+            echo "using existing live-update branch"
+          else
+            mkdir mirror && cd mirror && git init -q -b live-update && git remote add origin "$REPO_URL" && cd ..
+          fi
+          cd mirror
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          ls bundle-*.zip 2>/dev/null | sort -V | head -n -2 | xargs -r git rm -q
+          cp "../site/update/bundle-$VER.zip" .
+          git add -A
+          git commit -q -m "Live update bundle $VER" || true
+          git push -q origin live-update
+          git rev-parse HEAD > ../mirror-sha.txt
+          echo "mirror commit: $(cat ../mirror-sha.txt)"
+
+      - name: Write the live update feed
+        run: |
+          VER=$(cat ver.txt)
+          SHA=$(cat mirror-sha.txt 2>/dev/null || true)
+          MIRRORS=""
+          if [ -n "$SHA" ]; then MIRRORS="https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@${SHA}/bundle-$VER.zip,https://fastly.jsdelivr.net/gh/${GITHUB_REPOSITORY}@${SHA}/bundle-$VER.zip"; fi
+          VER="$VER" MIRRORS="$MIRRORS" NATIVE="$(cat dist/native-id.txt)" BUILD="$GITHUB_RUN_NUMBER" NOTES="$(git log -1 --format=%s)" node -e '
             const fs = require("fs");
             const e = process.env;
-            fs.writeFileSync("site/update/version.json", JSON.stringify({ build: Number(e.BUILD), version: e.VER, url: "bundle-" + e.VER + ".zip", native: e.NATIVE, notes: e.NOTES.slice(0, 120) }));
+            fs.writeFileSync("site/update/version.json", JSON.stringify({ build: Number(e.BUILD), version: e.VER, url: "bundle-" + e.VER + ".zip", mirrors: e.MIRRORS ? e.MIRRORS.split(",") : [], native: e.NATIVE, notes: e.NOTES.slice(0, 120) }));
           '
           echo '<!doctype html><meta charset="utf-8"><title>Life updates</title><p>Update feed for the Life app.</p>' > site/index.html
           cat site/update/version.json

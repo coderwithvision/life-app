@@ -1,5 +1,5 @@
 import { isNativeApp } from '../lib/platform';
-import { buildOf, planUpdate, type Feed } from '../utils/liveUpdatePlan';
+import { buildOf, downloadUrls, planUpdate, type Feed } from '../utils/liveUpdatePlan';
 
 /**
  * Live updates: the installed app downloads newer web code (screens, logic) from a GitHub Pages feed, so a change
@@ -33,7 +33,7 @@ let statusLine = 'Not checked yet.';
 export const getUpdateStatus = () => statusLine;
 export const appInfo = () => ({ build: Number(__BUILD_ID__) || 0, native: __NATIVE_ID__, feed: BASE || '(none)' });
 const setStatus = (msg: string) => { statusLine = `${new Date().toLocaleTimeString()}  ${msg}`; };
-const errText = (e: any) => String(e?.message || e?.code || e || 'unknown error').slice(0, 300);
+const errText = (e: any) => String(e?.message || e?.code || e || 'unknown error').slice(0, 900);
 
 /** Looks at the feed and, if there is newer web code for this app, downloads it (it is applied by "Restart now" or the next start). */
 export async function checkForUpdate(): Promise<UpdateState> {
@@ -64,15 +64,24 @@ export async function checkForUpdate(): Promise<UpdateState> {
     }
     const have = (listed?.bundles || []).find((b: any) => b.version === feed.version && b.status === 'success');
     step = `downloading ${feed.version}`;
-    const zipUrl = `${BASE}/${feed.url}`;
-    // Can the phone reach the zip at all? (tells "address wrong / not published" apart from "the updater could not unpack it")
-    let reach = '';
-    try { const h = await fetch(zipUrl, { method: 'HEAD', cache: 'no-store' }); reach = `file answers ${h.status}${h.headers.get('content-length') ? `, ${h.headers.get('content-length')} bytes` : ''}`; } catch (e) { reach = `file not reachable (${errText(e)})`; }
-    setStatus(`Downloading ${feed.version}… (${reach})`);
     let bundle: any = have;
+    const attempts: string[] = [];
     if (!bundle) {
-      try { bundle = await CapacitorUpdater.download({ url: zipUrl, version: feed.version }); }
-      catch (e) { throw new Error(`${errText(e)} [${reach}] ${zipUrl}`); }
+      for (const zipUrl of downloadUrls(feed, BASE)) {
+        const host = zipUrl.replace(/^https?:\/\//, '').split('/')[0];
+        // Can the web view itself read the file? (tells "not reachable" apart from "the updater could not use it")
+        let reach = '';
+        try { const h = await fetch(zipUrl, { method: 'HEAD', cache: 'no-store' }); reach = `web view: ${h.status}`; } catch (e) { reach = `web view: ${errText(e)}`; }
+        setStatus(`Downloading ${feed.version} from ${host}… (${reach})`);
+        try { bundle = await CapacitorUpdater.download({ url: zipUrl, version: feed.version }); break; }
+        catch (e: any) {
+          const detail = [e?.message, e?.code, e?.errorMessage, e?.data ? JSON.stringify(e.data) : ''].filter(Boolean).join(' | ');
+          attempts.push(`${host} → ${detail || 'failed'} (${reach})`);
+          // a failed copy of this version must not stay behind
+          try { const l2: any = await CapacitorUpdater.list(); for (const b2 of (l2?.bundles || [])) if (b2.version === feed.version && b2.status !== 'success') await CapacitorUpdater.delete({ id: b2.id }); } catch { /* ignore */ }
+        }
+      }
+      if (!bundle) throw new Error(attempts.join('  ||  '));
     }
     step = 'preparing the restart';
     await CapacitorUpdater.next({ id: bundle.id });

@@ -26,3 +26,7 @@ I will tell you whenever a change needs this.
 * Feed: `https://<owner>.github.io/<repo>/update/version.json` plus `bundle-<version>.zip` (only the newest is kept).
 * Plugin: `@capgo/capacitor-updater` in manual mode (self-hosted, no Capgo account). Code: `src/services/liveUpdate.ts`, `src/components/UpdateBanner.tsx`.
 * Version numbers are the GitHub run number (`1.0.<run>`), so newer builds always win.
+
+## How a phone switches versions
+
+The app downloads `bundle-<version>.zip` itself (through the web view), unpacks it into its private folder `live/<version>`, and on "Restart now" points the web view at that folder. The version becomes permanent only after it has run for a few seconds; a version that crashes before that is forgotten and the next start opens the one built into the APK. The status of the last check is shown on the More tab, under "Updates".

@@ -126,6 +126,10 @@ html.native-app body {
 html.ad-on {
   --ad-lift: calc(var(--ad-banner-height, 0px) + 4px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
+/* Full-screen sheets and drawers start below the phone's status bar (clock, battery) instead of drawing under it. */
+html.native-app .fixed.inset-0 {
+  padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+}
 /* Full-screen sheets and dialogs stop above the ad instead of sliding under it, so nothing they show is hidden. */
 html.ad-on .fixed.inset-0 {
   bottom: var(--ad-lift) !important;

@@ -1,5 +1,5 @@
 import { isNativeApp } from '../lib/platform';
-import { buildOf, downloadUrls, planUpdate, type Feed } from '../utils/liveUpdatePlan';
+import { downloadUrls, planUpdate, type Feed } from '../utils/liveUpdatePlan';
 
 /**
  * Live updates: the installed app downloads newer web code (screens, logic) from a GitHub Pages feed, so a change
@@ -15,27 +15,105 @@ export type UpdateState =
   | { kind: 'ready'; id: string; version: string; notes: string }
   | { kind: 'needs-install'; notes: string };
 
-const BASE = (import.meta.env.VITE_UPDATE_URL || '').replace(/\/+$/, '');
+/*
+ * How it works (our own, no third-party downloader: the phone's own web view does the download):
+ *  1. fetch the feed, then fetch the zip, unpack it with JSZip into the app's private folder  live/<version>/
+ *  2. "Restart now" points the web view at that folder (Capacitor's WebView.setServerBasePath) and marks it "on trial"
+ *  3. the new version, once it has run for a few seconds, makes the choice permanent (persistServerBasePath).
+ *     If it crashes before that, nothing was saved, so the next start simply opens the version built into the APK.
+ */
 
-/** Call as early as possible: tells the updater this version started fine (otherwise it rolls back after ~10 s). */
+const BASE = (import.meta.env.VITE_UPDATE_URL || '').replace(/\/+$/, '');
+const DIR = 'live';
+const K_READY = 'live.ready'; // version that is downloaded and unpacked, waiting for "Restart now"
+const K_TRIAL = 'live.trial'; // version that was just switched to and has not proven itself yet
+const K_ACTIVE = 'live.active'; // version made permanent
+const RUN_VERSION = `1.0.${Number(__BUILD_ID__) || 0}`;
+
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
+  del: (k: string) => { try { localStorage.removeItem(k); } catch { /* ignore */ } },
+};
+const fsPlugin = async () => { const m = await import('@capacitor/filesystem'); return { Filesystem: m.Filesystem, Directory: m.Directory }; };
+const webViewPlugin = async (): Promise<any> => {
+  const core: any = await import('@capacitor/core');
+  const wv = core.WebView ?? core.Capacitor?.Plugins?.WebView;
+  if (!wv?.setServerBasePath) throw new Error('This phone app cannot switch web versions (WebView plugin missing).');
+  return wv;
+};
+
+/** What the last check found out (shown on the More tab, "Updates"), so a silent failure can be seen and reported. */
+let statusLine = 'Not checked yet.';
+export const getUpdateStatus = () => statusLine;
+export const appInfo = () => ({
+  build: Number(__BUILD_ID__) || 0,
+  native: __NATIVE_ID__,
+  feed: BASE || '(none)',
+  from: store.get(K_ACTIVE) === RUN_VERSION ? 'live update' : store.get(K_TRIAL) === RUN_VERSION ? 'live update (on trial)' : 'built into the APK',
+});
+const setStatus = (msg: string) => { statusLine = `${new Date().toLocaleTimeString()}  ${msg}`; };
+const errText = (e: any) => String(e?.message || e?.code || e || 'unknown error').slice(0, 900);
+
+/** Call at start-up. A freshly switched version that has run for a few seconds is made permanent; old unpacked versions are cleaned away. */
 export async function startLiveUpdates(): Promise<void> {
   if (!isNativeApp()) return;
   try {
-    const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
-    await CapacitorUpdater.notifyAppReady();
+    if (store.get(K_TRIAL) === RUN_VERSION) {
+      setTimeout(async () => {
+        try {
+          const wv = await webViewPlugin();
+          await wv.persistServerBasePath();
+          store.set(K_ACTIVE, RUN_VERSION);
+          store.del(K_TRIAL);
+          setStatus(`Version ${RUN_VERSION} is now permanent.`);
+        } catch (e) { setStatus(`Could not make ${RUN_VERSION} permanent: ${errText(e)}`); }
+      }, 6000);
+    }
+    setTimeout(async () => {
+      try {
+        const { Filesystem, Directory } = await fsPlugin();
+        const keep = new Set([store.get(K_ACTIVE), store.get(K_READY), store.get(K_TRIAL), RUN_VERSION].filter(Boolean) as string[]);
+        const list = await Filesystem.readdir({ path: DIR, directory: Directory.Data });
+        for (const f of list.files) if (!keep.has(f.name)) await Filesystem.rmdir({ path: `${DIR}/${f.name}`, directory: Directory.Data, recursive: true });
+      } catch { /* nothing to clean */ }
+    }, 20000);
   } catch (e) {
     console.warn('Live updates are not available:', e);
   }
 }
 
-/** What the last check found out (shown in Settings, "Updates"), so a silent failure can be seen and reported. */
-let statusLine = 'Not checked yet.';
-export const getUpdateStatus = () => statusLine;
-export const appInfo = () => ({ build: Number(__BUILD_ID__) || 0, native: __NATIVE_ID__, feed: BASE || '(none)' });
-const setStatus = (msg: string) => { statusLine = `${new Date().toLocaleTimeString()}  ${msg}`; };
-const errText = (e: any) => String(e?.message || e?.code || e || 'unknown error').slice(0, 900);
+async function writeChunks(path: string, b64: string) {
+  const { Filesystem, Directory } = await fsPlugin();
+  const CH = 1 << 21; // a multiple of 4, so every piece is valid base64 on its own
+  await Filesystem.writeFile({ path, directory: Directory.Data, data: b64.slice(0, CH), recursive: true });
+  for (let i = CH; i < b64.length; i += CH) await Filesystem.appendFile({ path, directory: Directory.Data, data: b64.slice(i, i + CH) });
+}
 
-/** Looks at the feed and, if there is newer web code for this app, downloads it (it is applied by "Restart now" or the next start). */
+async function downloadAndUnpack(version: string, url: string): Promise<void> {
+  const host = url.replace(/^https?:\/\//, '').split('/')[0];
+  setStatus(`Downloading ${version} from ${host}…`);
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const buf = await res.arrayBuffer();
+  setStatus(`Unpacking ${version} (${Math.round(buf.byteLength / 1024)} KB)…`);
+  const JSZip = (await import('jszip')).default;
+  const zip = await JSZip.loadAsync(buf);
+  if (!zip.file('index.html')) throw new Error('the zip has no index.html');
+  const { Filesystem, Directory } = await fsPlugin();
+  const root = `${DIR}/${version}`;
+  try { await Filesystem.rmdir({ path: root, directory: Directory.Data, recursive: true }); } catch { /* not there yet */ }
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir && !n.split('/').some((part) => part === '..' || part.startsWith('.')));
+  let i = 0;
+  for (const name of names) {
+    i += 1;
+    setStatus(`Unpacking ${version}: file ${i} of ${names.length}…`);
+    await writeChunks(`${root}/${name}`, await zip.files[name].async('base64'));
+  }
+  await Filesystem.stat({ path: `${root}/index.html`, directory: Directory.Data }); // throws if it did not land
+}
+
+/** Looks at the feed and, if there is newer web code for this app, downloads and unpacks it (it is switched to by "Restart now"). */
 export async function checkForUpdate(): Promise<UpdateState> {
   if (!isNativeApp()) { setStatus('Not the phone app.'); return { kind: 'idle' }; }
   if (!BASE) { setStatus('This build has no update address.'); return { kind: 'idle' }; }
@@ -45,48 +123,30 @@ export async function checkForUpdate(): Promise<UpdateState> {
     const res = await fetch(`${BASE}/version.json?t=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) { setStatus(`Feed answered ${res.status}.`); return { kind: 'idle' }; }
     const feed = (await res.json()) as Feed;
-    step = 'loading the updater';
-    const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
-    step = 'asking the updater which version runs';
-    const cur: any = await CapacitorUpdater.current();
-    const running = cur?.bundle?.id === 'builtin' || !cur?.bundle?.version ? Number(__BUILD_ID__) || 0 : buildOf(cur.bundle.version);
+    const running = Number(__BUILD_ID__) || 0;
     const plan = planUpdate(feed, running, __NATIVE_ID__);
     if (plan === 'none') { setStatus(`Up to date (running build ${running}, feed build ${feed.build}).`); return { kind: 'idle' }; }
     if (plan === 'needs-install') { setStatus(`Feed build ${feed.build} needs a fresh APK (shell ${feed.native} vs ${__NATIVE_ID__}).`); return { kind: 'needs-install', notes: feed.notes || '' }; }
 
-    step = 'listing downloaded versions';
-    const listed: any = await CapacitorUpdater.list();
-    // A half-downloaded or failed copy of this version must not be reused: remove it and fetch again.
-    for (const b of (listed?.bundles || [])) {
-      if (b.version === feed.version && (b.status === 'error' || b.status === 'downloading' || b.status === 'pending')) {
-        try { await CapacitorUpdater.delete({ id: b.id }); } catch { /* ignore */ }
-      }
+    step = 'looking at what is already downloaded';
+    const { Filesystem, Directory } = await fsPlugin();
+    let have = false;
+    if (store.get(K_READY) === feed.version) {
+      try { await Filesystem.stat({ path: `${DIR}/${feed.version}/index.html`, directory: Directory.Data }); have = true; } catch { have = false; }
     }
-    const have = (listed?.bundles || []).find((b: any) => b.version === feed.version && b.status === 'success');
-    step = `downloading ${feed.version}`;
-    let bundle: any = have;
-    const attempts: string[] = [];
-    if (!bundle) {
-      for (const zipUrl of downloadUrls(feed, BASE)) {
-        const host = zipUrl.replace(/^https?:\/\//, '').split('/')[0];
-        // Can the web view itself read the file? (tells "not reachable" apart from "the updater could not use it")
-        let reach = '';
-        try { const h = await fetch(zipUrl, { method: 'HEAD', cache: 'no-store' }); reach = `web view: ${h.status}`; } catch (e) { reach = `web view: ${errText(e)}`; }
-        setStatus(`Downloading ${feed.version} from ${host}… (${reach})`);
-        try { bundle = await CapacitorUpdater.download({ url: zipUrl, version: feed.version }); break; }
-        catch (e: any) {
-          const detail = [e?.message, e?.code, e?.errorMessage, e?.data ? JSON.stringify(e.data) : ''].filter(Boolean).join(' | ');
-          attempts.push(`${host} → ${detail || 'failed'} (${reach})`);
-          // a failed copy of this version must not stay behind
-          try { const l2: any = await CapacitorUpdater.list(); for (const b2 of (l2?.bundles || [])) if (b2.version === feed.version && b2.status !== 'success') await CapacitorUpdater.delete({ id: b2.id }); } catch { /* ignore */ }
-        }
+    if (!have) {
+      step = `downloading ${feed.version}`;
+      const attempts: string[] = [];
+      let done = false;
+      for (const url of downloadUrls(feed, BASE)) {
+        try { await downloadAndUnpack(feed.version, url); done = true; break; }
+        catch (e) { attempts.push(`${url.replace(/^https?:\/\//, '').split('/')[0]} → ${errText(e)}`); }
       }
-      if (!bundle) throw new Error(attempts.join('  ||  '));
+      if (!done) throw new Error(attempts.join('  ||  '));
+      store.set(K_READY, feed.version);
     }
-    step = 'preparing the restart';
-    await CapacitorUpdater.next({ id: bundle.id });
-    setStatus(`Version ${feed.version} is ready (running build ${running}).`);
-    return { kind: 'ready', id: bundle.id, version: feed.version, notes: feed.notes || '' };
+    setStatus(`Version ${feed.version} is ready (running build ${running}). Tap Restart now.`);
+    return { kind: 'ready', id: feed.version, version: feed.version, notes: feed.notes || '' };
   } catch (e) {
     console.warn('Update check failed:', e);
     setStatus(`Failed while ${step}: ${errText(e)}`);
@@ -94,8 +154,13 @@ export async function checkForUpdate(): Promise<UpdateState> {
   }
 }
 
-/** Switches to the downloaded version right now (the screen reloads). */
-export async function applyUpdate(id: string): Promise<void> {
-  const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
-  await CapacitorUpdater.set({ id });
+/** Switches to the downloaded version right now (the screen reloads). Not permanent until the new version has run for a few seconds. */
+export async function applyUpdate(version: string): Promise<void> {
+  const { Filesystem, Directory } = await fsPlugin();
+  const { uri } = await Filesystem.getUri({ path: `${DIR}/${version}`, directory: Directory.Data });
+  const path = uri.replace(/^file:\/\//, '');
+  const wv = await webViewPlugin();
+  store.set(K_TRIAL, version);
+  setStatus(`Switching to ${version}…`);
+  await wv.setServerBasePath({ path });
 }

@@ -1,0 +1,20 @@
+# Checks, from GitHub's own servers, that the live-update feed and its zip can be downloaded. Run: Actions -> "Check update feed".
+name: Check update feed
+on:
+  workflow_dispatch:
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Feed and bundle
+        run: |
+          BASE="https://coderwithvision.github.io/life-app/update"
+          curl -sS -D - -o feed.json "$BASE/version.json" | head -20
+          cat feed.json; echo
+          ZIP=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("feed.json","utf8")).url)')
+          echo "zip name: $ZIP"
+          curl -sS -D - -o bundle.zip "$BASE/$ZIP" | head -20
+          ls -l bundle.zip
+          unzip -l bundle.zip | head -30
+          unzip -tq bundle.zip
+          echo "--- hidden files inside:"; unzip -Z1 bundle.zip | grep -E '(^|/)\.' || echo none

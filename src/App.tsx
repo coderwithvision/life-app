@@ -936,7 +936,8 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [lists, setLists] = useState<UserList[]>([]);
-  const [settings, setSettings] = useState<UserSettings>({ currency: 'USD', currencySymbol: '$' });
+  // No currency until the account's own settings have loaded, so a wrong default symbol never flashes on screen.
+  const [settings, setSettings] = useState<UserSettings>({ currency: '', currencySymbol: '' });
 
   const activeFeatures = useMemo(() => {
     if (settings.enabledFeatures && settings.enabledFeatures.length > 0) {
@@ -1121,6 +1122,8 @@ export default function App() {
           if (err.message?.includes('permission-denied') || err.message?.includes('unauthenticated')) {
             setAuthError('Authentication failed while loading data. Please try again.');
           }
+          // Could not read the account settings: fall back to the default so amounts are not left without a symbol.
+          setSettings((cur) => (cur.currencySymbol ? cur : { ...cur, currency: 'USD', currencySymbol: '$' }));
         }
       };
       loadData();
@@ -5074,8 +5077,8 @@ function SettingsModal({
   onClose: () => void,
   onReplayTour?: () => void
 }) {
-  const [curr, setCurr] = useState(settings.currency);
-  const [sym, setSym] = useState(settings.currencySymbol);
+  const [curr, setCurr] = useState(settings.currency || 'USD');
+  const [sym, setSym] = useState(settings.currencySymbol || '$');
   const [enabledFeatures, setEnabledFeatures] = useState<AppFeature[]>(() => {
     if (settings.enabledFeatures && settings.enabledFeatures.length > 0) {
       return settings.enabledFeatures;

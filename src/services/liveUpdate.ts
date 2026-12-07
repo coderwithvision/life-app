@@ -33,7 +33,7 @@ let statusLine = 'Not checked yet.';
 export const getUpdateStatus = () => statusLine;
 export const appInfo = () => ({ build: Number(__BUILD_ID__) || 0, native: __NATIVE_ID__, feed: BASE || '(none)' });
 const setStatus = (msg: string) => { statusLine = `${new Date().toLocaleTimeString()}  ${msg}`; };
-const errText = (e: any) => String(e?.message || e?.code || e || 'unknown error').slice(0, 160);
+const errText = (e: any) => String(e?.message || e?.code || e || 'unknown error').slice(0, 300);
 
 /** Looks at the feed and, if there is newer web code for this app, downloads it (it is applied by "Restart now" or the next start). */
 export async function checkForUpdate(): Promise<UpdateState> {
@@ -56,10 +56,24 @@ export async function checkForUpdate(): Promise<UpdateState> {
 
     step = 'listing downloaded versions';
     const listed: any = await CapacitorUpdater.list();
-    const have = (listed?.bundles || []).find((b: any) => b.version === feed.version);
+    // A half-downloaded or failed copy of this version must not be reused: remove it and fetch again.
+    for (const b of (listed?.bundles || [])) {
+      if (b.version === feed.version && (b.status === 'error' || b.status === 'downloading' || b.status === 'pending')) {
+        try { await CapacitorUpdater.delete({ id: b.id }); } catch { /* ignore */ }
+      }
+    }
+    const have = (listed?.bundles || []).find((b: any) => b.version === feed.version && b.status === 'success');
     step = `downloading ${feed.version}`;
-    setStatus(`Downloading ${feed.version}…`);
-    const bundle: any = have || (await CapacitorUpdater.download({ url: `${BASE}/${feed.url}`, version: feed.version }));
+    const zipUrl = `${BASE}/${feed.url}`;
+    // Can the phone reach the zip at all? (tells "address wrong / not published" apart from "the updater could not unpack it")
+    let reach = '';
+    try { const h = await fetch(zipUrl, { method: 'HEAD', cache: 'no-store' }); reach = `file answers ${h.status}${h.headers.get('content-length') ? `, ${h.headers.get('content-length')} bytes` : ''}`; } catch (e) { reach = `file not reachable (${errText(e)})`; }
+    setStatus(`Downloading ${feed.version}… (${reach})`);
+    let bundle: any = have;
+    if (!bundle) {
+      try { bundle = await CapacitorUpdater.download({ url: zipUrl, version: feed.version }); }
+      catch (e) { throw new Error(`${errText(e)} [${reach}] ${zipUrl}`); }
+    }
     step = 'preparing the restart';
     await CapacitorUpdater.next({ id: bundle.id });
     setStatus(`Version ${feed.version} is ready (running build ${running}).`);

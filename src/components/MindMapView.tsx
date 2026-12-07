@@ -681,7 +681,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
     // The editor fills the screen between the status bar and the tab bar, so the page itself never scrolls;
     // only the map inside moves (pan, zoom).
     <div
-      className="fixed left-0 right-0 z-30 flex flex-col gap-1 px-2 pb-1 bg-slate-50"
+      className="fixed left-0 right-0 z-[45] flex flex-col gap-1 px-2 pb-1 bg-slate-50"
       style={{ top: 0, paddingTop: 'var(--safe-area-inset-top, env(safe-area-inset-top, 0px))', bottom: frameBottom, overscrollBehavior: 'none' }}
     >
       {/* top bar: one slim row */}

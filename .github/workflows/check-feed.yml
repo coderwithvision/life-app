@@ -18,3 +18,8 @@ jobs:
           unzip -l bundle.zip | head -30
           unzip -tq bundle.zip
           echo "--- hidden files inside:"; unzip -Z1 bundle.zip | grep -E '(^|/)\.' || echo none
+      - name: Mirror copies
+        run: |
+          for U in $(node -e 'for (const u of (JSON.parse(require("fs").readFileSync("feed.json","utf8")).mirrors||[])) console.log(u)'); do
+            echo "== $U"; curl -sS -o m.zip -w "status %{http_code}, %{size_download} bytes\n" "$U"; unzip -tq m.zip || true
+          done

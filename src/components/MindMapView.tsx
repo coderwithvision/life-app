@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import {
-  ArrowLeft, Check, ChevronDown, ChevronRight, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Trash2, Undo2, X,
+  ArrowLeft, Check, ChevronDown, ChevronRight, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Settings2, Trash2, Undo2, X,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import * as MM from '../utils/mindMap';
@@ -15,21 +15,31 @@ import { tap, thud, warn } from '../utils/haptics';
 
 type MapDoc = { id: string; title: string; data: MM.MapData; updatedAt?: number };
 
-// Full class names on purpose so Tailwind keeps them.
-const TONE: Record<string, { box: string; dot: string }> = {
-  sky: { box: 'bg-sky-100 border-sky-400 text-sky-950', dot: 'bg-sky-400' },
-  emerald: { box: 'bg-emerald-100 border-emerald-400 text-emerald-950', dot: 'bg-emerald-400' },
-  amber: { box: 'bg-amber-100 border-amber-400 text-amber-950', dot: 'bg-amber-400' },
-  rose: { box: 'bg-rose-100 border-rose-400 text-rose-950', dot: 'bg-rose-400' },
-  violet: { box: 'bg-violet-100 border-violet-400 text-violet-950', dot: 'bg-violet-400' },
-  teal: { box: 'bg-teal-100 border-teal-400 text-teal-950', dot: 'bg-teal-400' },
-  orange: { box: 'bg-orange-100 border-orange-400 text-orange-950', dot: 'bg-orange-400' },
-  slate: { box: 'bg-slate-100 border-slate-400 text-slate-900', dot: 'bg-slate-400' },
+// Soft, muted fills (like sticky labels) so the words, not the boxes, stand out.
+const TONE: Record<string, { bg: string }> = {
+  slate: { bg: '#bdbdc0' },
+  sky: { bg: '#a9cde9' },
+  emerald: { bg: '#a8d8bd' },
+  amber: { bg: '#ecd69d' },
+  rose: { bg: '#ecb1b9' },
+  violet: { bg: '#c9bcec' },
+  teal: { bg: '#a2d8d3' },
+  orange: { bg: '#ecbc93' },
 };
+const CANVAS_BG = '#efe8de';
 
 const MIN_ZOOM = 0.15;
-const MAX_ZOOM = 2.5;
+const MAX_ZOOM = 3;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+const POSITION: Record<MM.CornerKey, string> = { tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right' };
+// Each detail hangs just outside its corner of the box, so the four never run into each other.
+const CORNER_STYLE: Record<MM.CornerKey, React.CSSProperties> = {
+  tl: { right: 'calc(100% - 8px)', bottom: 'calc(100% - 1px)', textAlign: 'right' },
+  tr: { left: 'calc(100% - 8px)', bottom: 'calc(100% - 1px)' },
+  bl: { right: 'calc(100% - 8px)', top: 'calc(100% - 1px)', textAlign: 'right' },
+  br: { left: 'calc(100% - 8px)', top: 'calc(100% - 1px)' },
+};
 
 // ---------------------------------------------------------------- one node on the canvas
 
@@ -40,22 +50,39 @@ const NodeBox = memo(function NodeBox(p: {
   selected: boolean;
   anchor: boolean;
   hiddenBelow: number;
+  corners: MM.CornerKey[];
 }) {
-  const tone = TONE[p.node.color] || TONE.sky;
+  const tone = TONE[p.node.color] || TONE.slate;
+  const { w, h } = MM.nodeSize(p.node);
+  const oneLine = h <= MM.NODE_H;
   return (
     <div
       data-node-id={p.node.id}
-      style={{ position: 'absolute', left: p.x, top: p.y, width: MM.NODE_W, height: MM.NODE_H, touchAction: 'none' }}
-      className={`rounded-xl border-2 px-2 flex items-center justify-center text-center shadow-sm cursor-grab active:cursor-grabbing select-none ${tone.box} ${
-        p.selected ? 'ring-2 ring-offset-1 ring-slate-900' : ''
-      } ${p.anchor ? 'ring-2 ring-offset-1 ring-sky-500 animate-pulse' : ''}`}
+      style={{
+        position: 'absolute', left: p.x, top: p.y, width: w, height: h, touchAction: 'none', background: tone.bg,
+        boxShadow: '0 1px 2px rgba(0,0,0,0.28)', fontSize: MM.FONT_PX, lineHeight: `${MM.LINE_H}px`,
+        outline: p.selected ? '2px solid #1f2937' : p.anchor ? '2px solid #0ea5e9' : 'none', outlineOffset: 1,
+      }}
+      className={`rounded-md px-[7px] flex items-center justify-center text-center font-semibold text-neutral-900 cursor-grab active:cursor-grabbing select-none ${p.anchor ? 'animate-pulse' : ''}`}
     >
-      <span className="text-[12px] font-bold leading-tight line-clamp-2 break-words pointer-events-none">
+      <span className={`pointer-events-none ${oneLine ? 'whitespace-nowrap' : 'line-clamp-4 break-words'}`}>
         {p.node.text || <span className="opacity-50">New idea</span>}
       </span>
-      {p.node.note && <span className="absolute left-1 top-1 w-1.5 h-1.5 rounded-full bg-slate-500/60 pointer-events-none" />}
+      {p.corners.map((k) => {
+        const text = MM.shortInfo(p.node.info?.[k]);
+        if (!text) return null;
+        return (
+          <span
+            key={k}
+            style={{ position: 'absolute', whiteSpace: 'nowrap', fontSize: MM.CORNER_FONT_PX, lineHeight: `${MM.CORNER_H - 1}px`, color: '#5b5b5f', fontWeight: 600, pointerEvents: 'none', ...CORNER_STYLE[k] }}
+          >
+            {text}
+          </span>
+        );
+      })}
+      {p.node.note && <span className="absolute left-0.5 top-0.5 w-1 h-1 rounded-full bg-neutral-700/60 pointer-events-none" />}
       {p.hiddenBelow > 0 && (
-        <span className="absolute -right-2 -bottom-2 min-w-5 h-5 px-1 rounded-full bg-slate-900 text-white text-[11px] font-bold flex items-center justify-center pointer-events-none">
+        <span className="absolute -right-1.5 -bottom-1.5 min-w-4 h-4 px-1 rounded-full bg-neutral-800 text-white text-[9px] font-bold flex items-center justify-center pointer-events-none">
           +{p.hiddenBelow}
         </span>
       )}
@@ -63,10 +90,10 @@ const NodeBox = memo(function NodeBox(p: {
         <span
           data-handle
           title="Drag to another node to link"
-          style={{ position: 'absolute', right: -14, top: MM.NODE_H / 2 - 11, width: 22, height: 22, touchAction: 'none' }}
-          className="rounded-full bg-slate-900 text-white flex items-center justify-center shadow cursor-crosshair"
+          style={{ position: 'absolute', right: -17, top: h / 2 - 10, width: 20, height: 20, touchAction: 'none' }}
+          className="rounded-full bg-neutral-800 text-white flex items-center justify-center shadow cursor-crosshair"
         >
-          <ChevronRight className="w-3.5 h-3.5 pointer-events-none" />
+          <ChevronRight className="w-3 h-3 pointer-events-none" />
         </span>
       )}
     </div>
@@ -79,7 +106,8 @@ function EditSheet(p: {
   node: MM.MapNode;
   parents: MM.MapNode[];
   kids: MM.MapNode[];
-  onDone: (patch: { text: string; note: string; color: string }) => void;
+  corners: MM.Corners;
+  onDone: (patch: { text: string; note: string; color: string; info: MM.NodeInfo }) => void;
   onUnlink: (from: string, to: string) => void;
   onLink: (kind: 'child' | 'parent') => void;
   onToggleCollapse: () => void;
@@ -88,7 +116,9 @@ function EditSheet(p: {
   const [text, setText] = useState(p.node.text);
   const [note, setNote] = useState(p.node.note || '');
   const [color, setColor] = useState(p.node.color);
-  const done = () => p.onDone({ text: text.trim(), note: note.trim(), color });
+  const [info, setInfo] = useState<MM.NodeInfo>(p.node.info || {});
+  const enabled = MM.enabledCorners({ corners: p.corners });
+  const done = () => p.onDone({ text: text.trim(), note: note.trim(), color, info });
   const chip = (n: MM.MapNode, from: string, to: string) => (
     <span key={`${from}>${to}`} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-slate-100 text-[12px] font-semibold text-slate-700 max-w-[11rem]">
       <span className="truncate">{n.text || 'New idea'}</span>
@@ -98,7 +128,7 @@ function EditSheet(p: {
     </span>
   );
   return (
-    <div data-ui className="absolute inset-x-2 bottom-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 space-y-2.5 max-h-[78%] overflow-y-auto">
+    <div data-ui className="absolute inset-x-2 bottom-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 space-y-2 max-h-[80%] overflow-y-auto">
       <input
         autoFocus
         value={text}
@@ -114,10 +144,27 @@ function EditSheet(p: {
             key={c}
             onClick={() => setColor(c)}
             aria-label={c}
-            className={`w-7 h-7 rounded-full ${TONE[c].dot} ${color === c ? 'ring-2 ring-offset-2 ring-slate-900' : ''}`}
+            style={{ background: TONE[c].bg }}
+            className={`w-7 h-7 rounded-full ${color === c ? 'ring-2 ring-offset-2 ring-slate-900' : ''}`}
           />
         ))}
       </div>
+      {enabled.length > 0 && (
+        <div className="grid grid-cols-2 gap-1.5">
+          {enabled.map((k) => (
+            <label key={k} className="block min-w-0">
+              <span className="block text-[10px] font-bold text-slate-400 truncate">{p.corners[k]} · {POSITION[k]}</span>
+              <input
+                value={info[k] || ''}
+                maxLength={MM.MAX_INFO}
+                onChange={(e) => setInfo((cur) => ({ ...cur, [k]: e.target.value }))}
+                onKeyDown={(e) => { if (e.key === 'Enter') done(); }}
+                className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-[12px] outline-none focus:border-sky-400"
+              />
+            </label>
+          ))}
+        </div>
+      )}
       <textarea
         value={note}
         maxLength={MM.MAX_NOTE}
@@ -166,6 +213,52 @@ function EditSheet(p: {
   );
 }
 
+// ---------------------------------------------------------------- corner details (optional, per map)
+
+const SCIENCE_EXAMPLE: MM.Corners = { tl: 'Assumptions', tr: 'Definition', bl: 'Year', br: 'Inventor' };
+const PLACEHOLDER: Record<MM.CornerKey, string> = { tl: 'Top left, e.g. Assumptions', tr: 'Top right, e.g. Definition', bl: 'Bottom left, e.g. Year', br: 'Bottom right, e.g. Inventor' };
+
+/** Four boxes laid out like the corners of a node. A corner with a name is switched on; leave it empty to switch it off. */
+function CornersForm(p: { value: MM.Corners; onChange: (c: MM.Corners) => void }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-[12px] text-slate-500 leading-snug">
+        Small extra facts shown at the corners of every node. Name each corner (for example <b>Year</b> or <b>Inventor</b>), then fill it in per node. Leave a corner empty to not use it.
+      </p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {MM.CORNER_KEYS.map((k) => (
+          <input
+            key={k}
+            value={p.value[k] || ''}
+            maxLength={MM.MAX_LABEL}
+            onChange={(e) => p.onChange({ ...p.value, [k]: e.target.value })}
+            placeholder={PLACEHOLDER[k]}
+            className="min-w-0 px-2.5 py-2 rounded-lg border border-slate-200 text-[12px] outline-none focus:border-sky-400"
+          />
+        ))}
+      </div>
+      <button type="button" onClick={() => p.onChange(SCIENCE_EXAMPLE)} className="text-[12px] font-bold text-sky-600 active:text-sky-800">
+        Fill an example (Assumptions, Definition, Year, Inventor)
+      </button>
+    </div>
+  );
+}
+
+function CornersSheet(p: { value: MM.Corners; onSave: (c: MM.Corners) => void; onCancel: () => void }) {
+  const [c, setC] = useState<MM.Corners>(p.value);
+  return (
+    <div data-ui className="absolute inset-x-2 bottom-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 space-y-2.5">
+      <p className="text-[13px] font-extrabold text-slate-800">Corner details</p>
+      <CornersForm value={c} onChange={setC} />
+      <p className="text-[11px] text-slate-400">Switching a corner off only hides it. What you typed stays saved and comes back if you switch it on again.</p>
+      <div className="flex justify-end gap-2">
+        <button onClick={p.onCancel} className="px-3 py-1.5 rounded-lg text-[13px] font-bold text-slate-500">Cancel</button>
+        <button onClick={() => p.onSave(c)} className="px-4 py-1.5 rounded-lg bg-slate-900 text-[13px] font-bold text-white active:bg-slate-700">Save</button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- the editor
 
 type Gesture =
@@ -173,6 +266,9 @@ type Gesture =
   | { t: 'node'; id: string; sx: number; sy: number; moved: boolean; ids: Set<string> }
   | { t: 'link'; from: string }
   | { t: 'pinch'; d0: number; k0: number; mx: number; my: number; vx: number; vy: number };
+
+/** Extra room (map units) around the whole map when corner details are in use. */
+const growFor = (d: MM.MapData) => (MM.enabledCorners(d).length ? 50 : 0);
 
 function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => void }) {
   const [hist, setHist] = useState(() => MM.newHistory(initial.data));
@@ -182,6 +278,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [linkMode, setLinkMode] = useState<{ kind: 'child' | 'parent'; anchor: string } | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [showCorners, setShowCorners] = useState(false);
   const [drag, setDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const [rubber, setRubber] = useState<{ from: string; x: number; y: number } | null>(null);
   const [withKids, setWithKids] = useState(false);
@@ -226,6 +323,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         title: titleRef.current.trim().slice(0, 80) || 'Untitled map',
         nodes: d.nodes,
         links: d.links,
+        corners: d.corners ?? {},
         updatedAt: serverTimestamp(),
       });
       if (!dirty.current) setSaveState('saved');
@@ -274,7 +372,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   useEffect(() => {
     if (!fitted.current && size.w > 0) {
       fitted.current = true;
-      setView(MM.fitView(dataRef.current.nodes, size.w, size.h));
+      setView(MM.fitView(dataRef.current.nodes, size.w, size.h, 24, growFor(dataRef.current)));
     }
   }, [size.w, size.h]);
 
@@ -290,24 +388,26 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const posOf = (n: MM.MapNode) => (drag && drag.ids.has(n.id) ? { x: n.x + drag.dx, y: n.y + drag.dy } : { x: n.x, y: n.y });
 
   // what is on screen right now (keeps big maps fast)
-  const margin = 80;
+  const corners = useMemo(() => MM.enabledCorners(data), [data]);
+  const margin = corners.length ? 170 : 90;
   const vx0 = -view.x / view.k - margin;
   const vy0 = -view.y / view.k - margin;
   const vx1 = (size.w - view.x) / view.k + margin;
   const vy1 = (size.h - view.y) / view.k + margin;
-  const inView = (x: number, y: number) => x + MM.NODE_W >= vx0 && x <= vx1 && y + MM.NODE_H >= vy0 && y <= vy1;
+  const inView = (n: MM.MapNode, x: number, y: number) => { const sz = MM.nodeSize(n); return x + sz.w >= vx0 && x <= vx1 && y + sz.h >= vy0 && y <= vy1; };
   const shownNodes = data.nodes.filter((n) => {
     if (hidden.has(n.id)) return false;
     const p = posOf(n);
-    return n.id === selectedId || inView(p.x, p.y);
+    return n.id === selectedId || inView(n, p.x, p.y);
   });
   const shownLinks = data.links.filter((l) => {
     if (hidden.has(l.from) || hidden.has(l.to)) return false;
     const a = byId.get(l.from), b = byId.get(l.to);
     if (!a || !b) return false;
     const pa = posOf(a), pb = posOf(b);
-    const minX = Math.min(pa.x, pb.x), maxX = Math.max(pa.x, pb.x) + MM.NODE_W;
-    const minY = Math.min(pa.y, pb.y), maxY = Math.max(pa.y, pb.y) + MM.NODE_H;
+    const sa = MM.nodeSize(a), sb = MM.nodeSize(b);
+    const minX = Math.min(pa.x, pb.x), maxX = Math.max(pa.x + sa.w, pb.x + sb.w);
+    const minY = Math.min(pa.y, pb.y), maxY = Math.max(pa.y + sa.h, pb.y + sb.h);
     return maxX >= vx0 && minX <= vx1 && maxY >= vy0 && minY <= vy1;
   });
 
@@ -377,10 +477,10 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   };
   const doUndo = () => { setHist((h) => MM.undo(h)); setToast(null); };
   const doRedo = () => setHist((h) => MM.redo(h));
-  const fit = () => setView(MM.fitView(dataRef.current.nodes.filter((n) => !hidden.has(n.id)), size.w, size.h));
+  const fit = () => setView(MM.fitView(dataRef.current.nodes.filter((n) => !hidden.has(n.id)), size.w, size.h, 24, growFor(dataRef.current)));
   const doTidy = () => {
     commit(MM.tidy(dataRef.current));
-    setTimeout(() => setView(MM.fitView(dataRef.current.nodes, size.w, size.h)), 0);
+    setTimeout(() => setView(MM.fitView(dataRef.current.nodes, size.w, size.h, 24, growFor(dataRef.current))), 0);
     say('Tidied. Undo brings your layout back.', true);
   };
 
@@ -536,46 +636,31 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const k = view.k;
   const rubberFrom = rubber ? byId.get(rubber.from) : undefined;
 
-  const btn = 'shrink-0 px-3 py-2 rounded-xl text-[12px] font-bold flex items-center gap-1.5 active:scale-95 transition-transform';
+  const btn = 'shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-transform';
+  const icon = 'w-8 h-8 rounded-lg bg-white/80 flex items-center justify-center text-slate-600 disabled:opacity-30 active:bg-white shrink-0';
 
   return (
-    <div className="flex flex-col gap-1.5" style={{ height: 'calc(100dvh - 11.5rem - var(--ad-lift, 0px))', minHeight: 380 }}>
-      {/* top bar */}
-      <div className="flex items-center gap-1.5">
-        <button onClick={async () => { await flush(); onBack({ id: initial.id, title: title.trim() || 'Untitled map', data: dataRef.current, updatedAt: Date.now() }); }} className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 active:bg-slate-50" aria-label="Back to maps">
-          <ArrowLeft className="w-4.5 h-4.5" />
+    <div className="flex flex-col gap-1" style={{ height: 'calc(100dvh - 10rem - var(--ad-lift, 0px))', minHeight: 380 }}>
+      {/* top bar: one slim row */}
+      <div className="flex items-center gap-1">
+        <button onClick={async () => { await flush(); onBack({ id: initial.id, title: title.trim() || 'Untitled map', data: dataRef.current, updatedAt: Date.now() }); }} className={icon} aria-label="Back to maps">
+          <ArrowLeft className="w-4 h-4" />
         </button>
         <input
           value={title}
           maxLength={80}
           onChange={(e) => setTitle(e.target.value)}
-          className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-slate-200 text-[14px] font-bold text-slate-800 outline-none focus:border-sky-400"
+          className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-transparent text-[13px] font-bold text-slate-800 outline-none focus:bg-white/80"
           aria-label="Map name"
         />
-        <button onClick={doUndo} disabled={!hist.past.length} className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 disabled:opacity-30 active:bg-slate-50" aria-label="Undo"><Undo2 className="w-4 h-4" /></button>
-        <button onClick={doRedo} disabled={!hist.future.length} className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 disabled:opacity-30 active:bg-slate-50" aria-label="Redo"><Redo2 className="w-4 h-4" /></button>
-        <button onClick={fit} className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 active:bg-slate-50" aria-label="Fit to screen"><Maximize2 className="w-4 h-4" /></button>
-        <button onClick={doTidy} className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 active:bg-slate-50" aria-label="Tidy layout" title="Tidy layout"><LayoutGrid className="w-4 h-4" /></button>
+        <button onClick={doUndo} disabled={!hist.past.length} className={icon} aria-label="Undo"><Undo2 className="w-4 h-4" /></button>
+        <button onClick={doRedo} disabled={!hist.future.length} className={icon} aria-label="Redo"><Redo2 className="w-4 h-4" /></button>
+        <button onClick={fit} className={icon} aria-label="Fit to screen"><Maximize2 className="w-4 h-4" /></button>
+        <button onClick={doTidy} className={icon} aria-label="Tidy layout" title="Tidy layout"><LayoutGrid className="w-4 h-4" /></button>
+        <button onClick={() => { setEditId(null); setShowCorners(true); }} className={icon} aria-label="Corner details" title="Corner details"><Settings2 className="w-4 h-4" /></button>
       </div>
 
-      {/* status line */}
-      <div className="flex items-center gap-2 px-1 text-[12px] font-semibold text-slate-400">
-        <span>{stats.nodes} nodes · {stats.links} links</span>
-        <button
-          onClick={() => { if (saveState === 'error') { dirty.current = true; flush(); } }}
-          className={saveState === 'error' ? 'text-rose-500 underline' : saveState === 'saving' ? 'text-amber-500' : 'text-emerald-500'}
-        >
-          {saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : 'Not saved'}
-        </button>
-        <button onClick={() => setWithKids((v) => !v)} className={`ml-auto px-2 py-0.5 rounded-full border text-[11px] font-bold ${withKids ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-500 border-slate-200'}`}>
-          Move with children
-        </button>
-      </div>
-      {stats.level !== 'ok' && (
-        <div className={`px-3 py-1.5 rounded-xl text-[12px] font-semibold ${stats.level === 'full' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700'}`}>{stats.message}</div>
-      )}
-
-      {/* canvas */}
+      {/* canvas: the map fills the space, with no frame */}
       <div
         ref={boxRef}
         tabIndex={0}
@@ -583,22 +668,17 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         onPointerMove={onPointerMove}
         onPointerUp={(e) => endPointer(e)}
         onPointerCancel={(e) => endPointer(e, true)}
-        className="relative flex-1 min-h-0 overflow-hidden rounded-2xl border border-slate-200 bg-white outline-none select-none"
-        style={{
-          touchAction: 'none',
-          backgroundImage: 'radial-gradient(circle, #cbd5e1 1px, transparent 1px)',
-          backgroundSize: `${24 * k}px ${24 * k}px`,
-          backgroundPosition: `${view.x}px ${view.y}px`,
-        }}
+        className="relative flex-1 min-h-0 overflow-hidden rounded-xl outline-none select-none"
+        style={{ touchAction: 'none', background: CANVAS_BG }}
       >
         <div style={{ position: 'absolute', left: 0, top: 0, transform: `translate(${view.x}px, ${view.y}px) scale(${k})`, transformOrigin: '0 0' }}>
           <svg style={{ position: 'absolute', left: 0, top: 0, width: 1, height: 1, overflow: 'visible', pointerEvents: 'none' }}>
             <defs>
-              <marker id="mm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8" />
+              <marker id="mm-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+                <path d="M1.5,1.5 L8.5,5 L1.5,8.5" fill="none" stroke="#a3a3a3" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
               </marker>
-              <marker id="mm-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                <path d="M0,0 L10,5 L0,10 z" fill="#0f172a" />
+              <marker id="mm-arrow-on" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+                <path d="M1.5,1.5 L8.5,5 L1.5,8.5" fill="none" stroke="#262626" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
               </marker>
             </defs>
             {shownLinks.map((l) => {
@@ -608,25 +688,47 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
               if (!e) return null;
               const on = l.from === selectedId || l.to === selectedId;
               return (
-                <line key={`${l.from}>${l.to}`} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke={on ? '#0f172a' : '#94a3b8'} strokeWidth={on ? 2.2 : 1.6} markerEnd={on ? 'url(#mm-arrow-on)' : 'url(#mm-arrow)'} />
+                <line key={`${l.from}>${l.to}`} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke={on ? '#262626' : '#a3a3a3'} strokeWidth={on ? 1.8 : 1.5} strokeLinecap="round" markerEnd={on ? 'url(#mm-arrow-on)' : 'url(#mm-arrow)'} />
               );
             })}
             {rubber && rubberFrom && (
-              <line x1={rubberFrom.x + MM.NODE_W / 2} y1={rubberFrom.y + MM.NODE_H / 2} x2={rubber.x} y2={rubber.y} stroke="#0ea5e9" strokeWidth={2} strokeDasharray="6 4" />
+              <line x1={rubberFrom.x + MM.nodeSize(rubberFrom).w / 2} y1={rubberFrom.y + MM.nodeSize(rubberFrom).h / 2} x2={rubber.x} y2={rubber.y} stroke="#0ea5e9" strokeWidth={2} strokeDasharray="6 4" />
             )}
           </svg>
           {shownNodes.map((n) => {
             const p = posOf(n);
-            return <NodeBox key={n.id} node={n} x={p.x} y={p.y} selected={n.id === selectedId} anchor={linkMode?.anchor === n.id} hiddenBelow={hiddenBelow.get(n.id) || 0} />;
+            return <NodeBox key={n.id} node={n} x={p.x} y={p.y} selected={n.id === selectedId} anchor={linkMode?.anchor === n.id} hiddenBelow={hiddenBelow.get(n.id) || 0} corners={corners} />;
           })}
         </div>
 
         {data.nodes.length === 0 && !editNode && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center px-8 pointer-events-none">
-            <Network className="w-9 h-9 text-slate-300" />
+            <Network className="w-9 h-9 text-slate-400" />
             <p className="text-[14px] font-bold text-slate-500">A blank space for your ideas</p>
-            <p className="text-[12px] text-slate-400">Tap “Add node”, or double-tap anywhere. Drag nodes to move them, drag the dark handle on a selected node to another node to link them.</p>
+            <p className="text-[12px] text-slate-500">Tap “Add node”, or double-tap anywhere. Drag nodes to move them, drag the dark handle on a selected node to another node to link them.</p>
           </div>
+        )}
+
+        {/* small status, bottom left (like a watermark) */}
+        <div className="absolute left-2 bottom-1.5 z-10 text-[10px] font-semibold text-slate-500/80 flex items-center gap-1.5 pointer-events-none">
+          <span>{stats.nodes} nodes</span>
+          <button
+            data-ui
+            onClick={() => { if (saveState === 'error') { dirty.current = true; flush(); } }}
+            className={`pointer-events-auto ${saveState === 'error' ? 'text-rose-600 underline' : saveState === 'saving' ? 'text-amber-600' : 'text-emerald-700/80'}`}
+          >
+            {saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : 'Not saved, tap to retry'}
+          </button>
+        </div>
+        <button
+          data-ui
+          onClick={() => setWithKids((v) => !v)}
+          className={`absolute right-2 top-2 z-10 px-2 py-0.5 rounded-full text-[10px] font-bold ${withKids ? 'bg-neutral-800 text-white' : 'bg-white/70 text-slate-500'}`}
+        >
+          Move with children
+        </button>
+        {stats.level !== 'ok' && (
+          <div data-ui className={`absolute top-8 inset-x-2 z-10 px-3 py-1 rounded-lg text-[11px] font-semibold ${stats.level === 'full' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700'}`}>{stats.message}</div>
         )}
 
         {linkMode && (
@@ -648,24 +750,24 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         )}
 
         {/* action bar */}
-        {!editNode && !linkMode && (
-          <div data-ui className="absolute bottom-2 inset-x-2 z-20 flex items-center gap-1.5 overflow-x-auto scrollbar-hide justify-center">
+        {!editNode && !linkMode && !showCorners && (
+          <div data-ui className="absolute bottom-6 inset-x-2 z-20 flex items-center gap-1.5 overflow-x-auto scrollbar-hide justify-center">
             {selected ? (
               <>
-                <button onClick={() => addChild(selected.id)} className={`${btn} bg-slate-900 text-white`}><Plus className="w-4 h-4" /> Child</button>
-                <button onClick={() => setEditId(selected.id)} className={`${btn} bg-white border border-slate-200 text-slate-700 shadow`}><Pencil className="w-3.5 h-3.5" /> Edit</button>
-                <button onClick={() => setLinkMode({ kind: 'child', anchor: selected.id })} className={`${btn} bg-white border border-slate-200 text-slate-700 shadow`}><Link2 className="w-3.5 h-3.5" /> Link child</button>
-                <button onClick={() => setLinkMode({ kind: 'parent', anchor: selected.id })} className={`${btn} bg-white border border-slate-200 text-slate-700 shadow`}><Link2 className="w-3.5 h-3.5" /> Link parent</button>
+                <button onClick={() => addChild(selected.id)} className={`${btn} bg-neutral-800 text-white`}><Plus className="w-3.5 h-3.5" /> Child</button>
+                <button onClick={() => setEditId(selected.id)} className={`${btn} bg-white text-slate-700 shadow`}><Pencil className="w-3 h-3" /> Edit</button>
+                <button onClick={() => setLinkMode({ kind: 'child', anchor: selected.id })} className={`${btn} bg-white text-slate-700 shadow`}><Link2 className="w-3 h-3" /> Link child</button>
+                <button onClick={() => setLinkMode({ kind: 'parent', anchor: selected.id })} className={`${btn} bg-white text-slate-700 shadow`}><Link2 className="w-3 h-3" /> Link parent</button>
                 {MM.childrenOf(data, selected.id).length > 0 && (
-                  <button onClick={() => toggleCollapse(selected.id)} className={`${btn} bg-white border border-slate-200 text-slate-700 shadow`}>
-                    {selected.collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  <button onClick={() => toggleCollapse(selected.id)} className={`${btn} bg-white text-slate-700 shadow`}>
+                    {selected.collapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                     {selected.collapsed ? 'Show' : 'Hide'}
                   </button>
                 )}
-                <button onClick={() => deleteNode(selected.id)} className={`${btn} bg-white border border-rose-200 text-rose-600 shadow`}><Trash2 className="w-3.5 h-3.5" /></button>
+                <button onClick={() => deleteNode(selected.id)} className={`${btn} bg-white text-rose-600 shadow`} aria-label="Delete"><Trash2 className="w-3 h-3" /></button>
               </>
             ) : (
-              <button onClick={addNodeCenter} className={`${btn} bg-slate-900 text-white shadow-lg px-4`}><Plus className="w-4 h-4" /> Add node</button>
+              <button onClick={addNodeCenter} className={`${btn} bg-neutral-800 text-white shadow-lg px-4`}><Plus className="w-3.5 h-3.5" /> Add node</button>
             )}
           </div>
         )}
@@ -674,12 +776,14 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
           <EditSheet
             key={editNode.id}
             node={editNode}
+            corners={data.corners || {}}
             parents={MM.parentsOf(data, editNode.id).map((id) => byId.get(id)).filter(Boolean) as MM.MapNode[]}
             kids={MM.childrenOf(data, editNode.id).map((id) => byId.get(id)).filter(Boolean) as MM.MapNode[]}
             onDone={(patch) => {
               const cur = dataRef.current.nodes.find((n) => n.id === editNode.id);
-              if (cur && (cur.text !== patch.text || (cur.note || '') !== patch.note || cur.color !== patch.color)) {
-                commit(MM.updateNode(dataRef.current, editNode.id, { text: patch.text, note: patch.note, color: patch.color }));
+              const sameInfo = JSON.stringify(MM.sanitize({ nodes: [{ id: 'x', info: cur?.info }], links: [] }).nodes[0].info || {}) === JSON.stringify(MM.sanitize({ nodes: [{ id: 'x', info: patch.info }], links: [] }).nodes[0].info || {});
+              if (cur && (cur.text !== patch.text || (cur.note || '') !== patch.note || cur.color !== patch.color || !sameInfo)) {
+                commit(MM.updateNode(dataRef.current, editNode.id, { text: patch.text, note: patch.note, color: patch.color, info: patch.info }));
               }
               setEditId(null);
             }}
@@ -687,6 +791,19 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
             onLink={(kind) => { setLinkMode({ kind, anchor: editNode.id }); setEditId(null); }}
             onToggleCollapse={() => toggleCollapse(editNode.id)}
             onDelete={() => deleteNode(editNode.id)}
+          />
+        )}
+
+        {showCorners && (
+          <CornersSheet
+            value={data.corners || {}}
+            onCancel={() => setShowCorners(false)}
+            onSave={(c) => {
+              commit(MM.setCorners(dataRef.current, c));
+              setShowCorners(false);
+              say(Object.values(c).some((v) => v && v.trim()) ? 'Corner details updated.' : 'Corner details are off.');
+              setTimeout(() => setView(MM.fitView(dataRef.current.nodes.filter((n) => !hidden.has(n.id)), size.w, size.h, 24, growFor(dataRef.current))), 0);
+            }}
           />
         )}
       </div>
@@ -702,6 +819,8 @@ export default function MindMapView() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [naming, setNaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [newCorners, setNewCorners] = useState<MM.Corners>({});
+  const [useCorners, setUseCorners] = useState(false);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -727,12 +846,15 @@ export default function MindMapView() {
   const create = async () => {
     if (!uid) return;
     const title = newTitle.trim().slice(0, 80) || 'Untitled map';
-    const first = (MM.addNode(MM.emptyMap(), { text: title, x: 0, y: 0 }) as { data: MM.MapData }).data;
+    const base = useCorners ? MM.setCorners(MM.emptyMap(), newCorners) : MM.emptyMap();
+    const first = (MM.addNode(base, { text: title, x: 0, y: 0 }) as { data: MM.MapData }).data;
     try {
-      const ref = await addDoc(collection(db, 'mindmaps'), { userId: uid, title, nodes: first.nodes, links: first.links, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      const ref = await addDoc(collection(db, 'mindmaps'), { userId: uid, title, nodes: first.nodes, links: first.links, corners: first.corners ?? {}, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
       setMaps((m) => [{ id: ref.id, title, data: first, updatedAt: Date.now() }, ...(m || [])]);
       setNaming(false);
       setNewTitle('');
+      setNewCorners({});
+      setUseCorners(false);
       setOpenId(ref.id);
     } catch (err: any) {
       console.error(err);
@@ -778,18 +900,26 @@ export default function MindMapView() {
       </div>
 
       {naming && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-3 flex items-center gap-2 shadow-sm">
-          <input
-            autoFocus
-            value={newTitle}
-            maxLength={80}
-            onChange={(e) => setNewTitle(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') create(); }}
-            placeholder="Name of the map"
-            className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-[14px] outline-none focus:border-sky-400"
-          />
-          <button onClick={create} className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[13px] font-bold">Create</button>
-          <button onClick={() => { setNaming(false); setNewTitle(''); }} className="px-2 py-2 text-slate-400" aria-label="Cancel"><X className="w-4 h-4" /></button>
+        <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2.5 shadow-sm">
+          <div className="flex items-center gap-2">
+            <input
+              autoFocus
+              value={newTitle}
+              maxLength={80}
+              onChange={(e) => setNewTitle(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') create(); }}
+              placeholder="Name of the map"
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-[14px] outline-none focus:border-sky-400"
+            />
+            <button onClick={create} className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[13px] font-bold">Create</button>
+            <button onClick={() => { setNaming(false); setNewTitle(''); setNewCorners({}); setUseCorners(false); }} className="px-2 py-2 text-slate-400" aria-label="Cancel"><X className="w-4 h-4" /></button>
+          </div>
+          <label className="flex items-center gap-2 text-[12px] font-bold text-slate-600">
+            <input type="checkbox" checked={useCorners} onChange={(e) => setUseCorners(e.target.checked)} className="w-4 h-4" />
+            Add small details in the corners of each node (optional)
+          </label>
+          {useCorners && <CornersForm value={newCorners} onChange={setNewCorners} />}
+          {useCorners && <p className="text-[11px] text-slate-400">You can change this later with the settings button inside the map.</p>}
         </div>
       )}
 

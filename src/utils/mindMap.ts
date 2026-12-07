@@ -6,6 +6,14 @@
  * One map is stored as ONE Firestore document, so the size limits below protect the 1 MiB document cap.
  */
 
+/** The four corners of a node where small extra details can sit: top-left, top-right, bottom-left, bottom-right. */
+export const CORNER_KEYS = ['tl', 'tr', 'bl', 'br'] as const;
+export type CornerKey = (typeof CORNER_KEYS)[number];
+/** What each corner is for, per map (for example { bl: 'Year', br: 'Inventor' }). A missing or empty label means that corner is off. */
+export type Corners = Partial<Record<CornerKey, string>>;
+/** The text a node has in each corner. */
+export type NodeInfo = Partial<Record<CornerKey, string>>;
+
 export type MapNode = {
   id: string;
   text: string;
@@ -14,15 +22,26 @@ export type MapNode = {
   color: string;
   note?: string;
   collapsed?: boolean;
+  info?: NodeInfo;
 };
 /** `from` is the parent, `to` is the child. */
 export type MapLink = { from: string; to: string };
-export type MapData = { nodes: MapNode[]; links: MapLink[] };
+export type MapData = { nodes: MapNode[]; links: MapLink[]; corners?: Corners };
 
-export const NODE_W = 150;
-export const NODE_H = 52;
-export const GAP_X = 70;
-export const GAP_Y = 24;
+// Compact look: small text, tight boxes whose width follows the text.
+export const FONT_PX = 11;
+export const CHAR_W = 6.0;
+export const NODE_PAD_X = 14;
+export const LINE_H = 13;
+export const WRAP_AT = 26; // longer texts wrap onto more lines inside a box this wide
+export const NODE_H = 22;
+export const NODE_W = Math.round(8 * CHAR_W + NODE_PAD_X); // a box holding the placeholder "New idea"
+export const GAP_X = 34;
+export const GAP_Y = 12;
+export const CORNER_FONT_PX = 8.5;
+export const CORNER_H = 11;
+export const MAX_LABEL = 24;
+export const MAX_INFO = 120;
 
 export const WARN_AT_NODES = 800;
 export const SOFT_NODE_LIMIT = 1000;
@@ -32,7 +51,7 @@ export const MAX_DOC_BYTES = 900_000;
 export const MAX_TEXT = 200;
 export const MAX_NOTE = 1000;
 export const COLOR_KEYS = ['sky', 'emerald', 'amber', 'rose', 'violet', 'teal', 'orange', 'slate'] as const;
-export const DEFAULT_COLOR = 'sky';
+export const DEFAULT_COLOR = 'slate';
 
 // ---------------------------------------------------------------- basics
 
@@ -72,6 +91,8 @@ export function sanitize(raw: any): MapData {
     };
     if (typeof n.note === 'string' && n.note) node.note = n.note.slice(0, MAX_NOTE);
     if (n.collapsed === true) node.collapsed = true;
+    const info = cleanInfo(n.info);
+    if (info) node.info = info;
     nodes.push(node);
   }
   const links: MapLink[] = [];
@@ -83,7 +104,79 @@ export function sanitize(raw: any): MapData {
     linkSeen.add(key);
     links.push({ from: l.from, to: l.to });
   }
-  return { nodes, links };
+  const out: MapData = { nodes, links };
+  const corners = cleanCorners(raw?.corners);
+  if (corners) out.corners = corners;
+  return out;
+}
+
+function cleanInfo(raw: any): NodeInfo | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: NodeInfo = {};
+  for (const k of CORNER_KEYS) {
+    const v = typeof raw[k] === 'string' ? raw[k].trim().slice(0, MAX_INFO) : '';
+    if (v) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function cleanCorners(raw: any): Corners | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Corners = {};
+  for (const k of CORNER_KEYS) {
+    const v = typeof raw[k] === 'string' ? raw[k].trim().slice(0, MAX_LABEL) : '';
+    if (v) out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Corners that are switched on for this map (they have a label). */
+export const enabledCorners = (data: Pick<MapData, 'corners'>): CornerKey[] => CORNER_KEYS.filter((k) => !!data.corners?.[k]);
+
+/** Changes which corners a map uses and what they are called. Details already typed into nodes are kept even when a corner is switched off. */
+export function setCorners(data: MapData, corners: Corners | undefined): MapData {
+  const clean = cleanCorners(corners);
+  const next: MapData = { ...data };
+  if (clean) next.corners = clean;
+  else delete next.corners;
+  return next;
+}
+
+/** The first few words of a long text, ending in … when something was cut ("Objects in free…"). */
+export function shortInfo(text: string | undefined, maxWords = 3, maxChars = 22): string {
+  const t = String(text ?? '').trim().replace(/\s+/g, ' ');
+  if (!t) return '';
+  const words = t.split(' ');
+  let out = words.slice(0, maxWords).join(' ');
+  let cut = words.length > maxWords;
+  while (out.length > maxChars && out.includes(' ')) {
+    out = out.slice(0, out.lastIndexOf(' '));
+    cut = true;
+  }
+  if (out.length > maxChars) {
+    out = out.slice(0, maxChars - 1);
+    cut = true;
+  }
+  return cut ? `${out}…` : out;
+}
+
+// ---------------------------------------------------------------- size of a node
+
+/** Width and height of a node's box. Short texts get a tight single-line box; long ones wrap inside a fixed width. */
+export function nodeSize(n: { text?: string }): { w: number; h: number } {
+  const len = Math.max(1, String(n.text || 'New idea').length);
+  if (len <= WRAP_AT) return { w: Math.max(26, Math.round(len * CHAR_W + NODE_PAD_X)), h: NODE_H };
+  const lines = Math.min(4, Math.ceil(len / WRAP_AT));
+  return { w: Math.round(WRAP_AT * CHAR_W + NODE_PAD_X), h: 9 + lines * LINE_H };
+}
+
+/** Extra room to leave around nodes so corner details do not run into neighbours. */
+export function cornerPad(data: Pick<MapData, 'corners'>): { x: number; y: number } {
+  const on = enabledCorners(data);
+  if (!on.length) return { x: 0, y: 0 };
+  const top = on.some((k) => k === 'tl' || k === 'tr');
+  const bottom = on.some((k) => k === 'bl' || k === 'br');
+  return { x: 40, y: (top ? CORNER_H : 0) + (bottom ? CORNER_H : 0) };
 }
 
 // ---------------------------------------------------------------- limits
@@ -199,17 +292,20 @@ export function hiddenIds(data: MapData): Set<string> {
 
 export function childSpawnPosition(data: MapData, parentId: string | null): { x: number; y: number } {
   const parent = parentId ? data.nodes.find((n) => n.id === parentId) : null;
+  const pad = cornerPad(data);
   if (!parent) {
-    const maxX = data.nodes.reduce((m, n) => Math.max(m, n.x), 0);
-    return data.nodes.length ? { x: maxX + NODE_W + GAP_X, y: 0 } : { x: 0, y: 0 };
+    const right = data.nodes.reduce((m, n) => Math.max(m, n.x + nodeSize(n).w), 0);
+    return data.nodes.length ? { x: right + GAP_X + pad.x, y: 0 } : { x: 0, y: 0 };
   }
   const kids = childrenOf(data, parent.id)
     .map((id) => data.nodes.find((n) => n.id === id))
     .filter(Boolean) as MapNode[];
-  const x = parent.x + NODE_W + GAP_X;
-  let y = kids.length ? Math.max(...kids.map((k) => k.y)) + NODE_H + GAP_Y : parent.y;
-  // never land exactly on another node
-  while (data.nodes.some((n) => Math.abs(n.x - x) < NODE_W * 0.6 && Math.abs(n.y - y) < NODE_H * 0.8)) y += NODE_H + GAP_Y;
+  const x = parent.x + nodeSize(parent).w + GAP_X + pad.x;
+  let y = kids.length ? Math.max(...kids.map((k) => k.y + nodeSize(k).h)) + GAP_Y + pad.y : parent.y;
+  // never land on top of another node
+  const step = NODE_H + GAP_Y + pad.y;
+  const clash = (yy: number) => data.nodes.some((n) => { const sz = nodeSize(n); return x < n.x + sz.w && x + NODE_W > n.x && yy < n.y + sz.h && yy + NODE_H > n.y; });
+  while (clash(y)) y += step;
   return { x, y };
 }
 
@@ -235,7 +331,7 @@ export function addNode(
   };
   return {
     node,
-    data: { nodes: [...data.nodes, node], links: [...data.links, ...parents.map((p) => ({ from: p, to: node.id }))] },
+    data: { ...data, nodes: [...data.nodes, node], links: [...data.links, ...parents.map((p) => ({ from: p, to: node.id }))] },
   };
 }
 
@@ -251,6 +347,9 @@ export function updateNode(data: MapData, id: string, patch: Partial<Omit<MapNod
         if (!next.note) delete next.note;
       }
       if (!next.collapsed) delete next.collapsed;
+      const info = cleanInfo(next.info);
+      if (info) next.info = info;
+      else delete next.info;
       return next;
     }),
   };
@@ -263,6 +362,7 @@ export function moveNodes(data: MapData, ids: Iterable<string>, dx: number, dy: 
 
 export function removeNode(data: MapData, id: string): MapData {
   return {
+    ...data,
     nodes: data.nodes.filter((n) => n.id !== id),
     links: data.links.filter((l) => l.from !== id && l.to !== id),
   };
@@ -293,34 +393,37 @@ export function hitNode(data: MapData, x: number, y: number, ignore?: Set<string
   for (let i = data.nodes.length - 1; i >= 0; i--) {
     const n = data.nodes[i];
     if (ignore?.has(n.id)) continue;
-    if (x >= n.x && x <= n.x + NODE_W && y >= n.y && y <= n.y + NODE_H) return n.id;
+    const sz = nodeSize(n);
+    if (x >= n.x && x <= n.x + sz.w && y >= n.y && y <= n.y + sz.h) return n.id;
   }
   return null;
 }
 
 /** Arrow from the edge of `a` to the edge of `b` (clipped to the boxes). Null when the boxes overlap. */
 export function edgeEndpoints(a: MapNode, b: MapNode): { x1: number; y1: number; x2: number; y2: number } | null {
-  const ax = a.x + NODE_W / 2, ay = a.y + NODE_H / 2;
-  const bx = b.x + NODE_W / 2, by = b.y + NODE_H / 2;
+  const sa = nodeSize(a), sb = nodeSize(b);
+  const ax = a.x + sa.w / 2, ay = a.y + sa.h / 2;
+  const bx = b.x + sb.w / 2, by = b.y + sb.h / 2;
   const dx = bx - ax, dy = by - ay;
   if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return null;
-  // scale so the ray leaves the rectangle
-  const tA = Math.min(dx !== 0 ? NODE_W / 2 / Math.abs(dx) : Infinity, dy !== 0 ? NODE_H / 2 / Math.abs(dy) : Infinity);
-  const tB = tA; // same box size on both ends
+  // how far along the centre-to-centre line each box's edge is
+  const edge = (w: number, h: number) => Math.min(dx !== 0 ? w / 2 / Math.abs(dx) : Infinity, dy !== 0 ? h / 2 / Math.abs(dy) : Infinity);
+  const tA = edge(sa.w, sa.h);
+  const tB = edge(sb.w, sb.h);
   if (tA + tB >= 1) return null;
   return { x1: ax + dx * tA, y1: ay + dy * tA, x2: bx - dx * tB, y2: by - dy * tB };
 }
 
 export type View = { x: number; y: number; k: number };
 
-/** Pan/zoom that shows every node inside a w x h screen. */
-export function fitView(nodes: MapNode[], w: number, h: number, pad = 40): View {
+/** Pan/zoom that shows every node inside a w x h screen. `grow` adds room (in map units) around everything, e.g. for corner details. */
+export function fitView(nodes: MapNode[], w: number, h: number, pad = 24, grow = 0): View {
   if (!nodes.length || w <= 0 || h <= 0) return { x: w / 2 - NODE_W / 2, y: h / 2 - NODE_H / 2, k: 1 };
-  const minX = Math.min(...nodes.map((n) => n.x));
-  const maxX = Math.max(...nodes.map((n) => n.x + NODE_W));
-  const minY = Math.min(...nodes.map((n) => n.y));
-  const maxY = Math.max(...nodes.map((n) => n.y + NODE_H));
-  const k = Math.max(0.15, Math.min(1.2, (w - pad * 2) / (maxX - minX), (h - pad * 2) / (maxY - minY)));
+  const minX = Math.min(...nodes.map((n) => n.x)) - grow;
+  const maxX = Math.max(...nodes.map((n) => n.x + nodeSize(n).w)) + grow;
+  const minY = Math.min(...nodes.map((n) => n.y)) - grow;
+  const maxY = Math.max(...nodes.map((n) => n.y + nodeSize(n).h)) + grow;
+  const k = Math.max(0.15, Math.min(1.6, (w - pad * 2) / (maxX - minX), (h - pad * 2) / (maxY - minY)));
   return { k, x: (w - (maxX - minX) * k) / 2 - minX * k, y: (h - (maxY - minY) * k) / 2 - minY * k };
 }
 
@@ -377,14 +480,22 @@ export function tidy(data: MapData): MapData {
       layer.forEach((id, i) => slot.set(id, i));
     }
   }
-  const tallest = Math.max(...layers.map((l) => (l ? l.length : 0)));
-  const pitchY = NODE_H + GAP_Y;
-  const pitchX = NODE_W + GAP_X;
+  const pad = cornerPad(data);
+  const size = new Map(data.nodes.map((n) => [n.id, nodeSize(n)]));
+  const colW = layers.map((layer) => (layer ? Math.max(...layer.map((id) => size.get(id)!.w)) : 0));
+  const colX: number[] = [];
+  colW.forEach((w, d) => { colX[d] = d === 0 ? 0 : colX[d - 1] + colW[d - 1] + GAP_X + pad.x; });
+  const colH = layers.map((layer) => (layer ? layer.reduce((t, id) => t + size.get(id)!.h, 0) + (layer.length - 1) * (GAP_Y + pad.y) : 0));
+  const tallest = Math.max(...colH);
   const pos = new Map<string, { x: number; y: number }>();
   layers.forEach((layer, d) => {
     if (!layer) return;
-    const offset = ((tallest - layer.length) * pitchY) / 2;
-    layer.forEach((id, i) => pos.set(id, { x: d * pitchX, y: offset + i * pitchY }));
+    let y = (tallest - colH[d]) / 2;
+    for (const id of layer) {
+      const sz = size.get(id)!;
+      pos.set(id, { x: colX[d] + (colW[d] - sz.w) / 2, y });
+      y += sz.h + GAP_Y + pad.y;
+    }
   });
   const oldMinX = Math.min(...data.nodes.map((n) => n.x));
   const oldMinY = Math.min(...data.nodes.map((n) => n.y));

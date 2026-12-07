@@ -475,12 +475,12 @@ async function aiTests() {
 
   // cleaning data from the database
   const dirty = MM.sanitize({ nodes: [{ id: 'a', text: 5, x: 'zz', y: 3, color: 'pink' }, { id: 'a' }, null, { id: 'b', text: 'ok', x: 1, y: 2, color: 'rose', collapsed: true }], links: [{ from: 'a', to: 'b' }, { from: 'a', to: 'b' }, { from: 'a', to: 'ghost' }, { from: 'b', to: 'b' }] });
-  eq('sanitize', [dirty.nodes.length, dirty.nodes[0].text, dirty.nodes[0].x, dirty.nodes[0].color, dirty.links.length, dirty.nodes[1].collapsed], [2, '5', 0, 'sky', 1, true]);
+  eq('sanitize', [dirty.nodes.length, dirty.nodes[0].text, dirty.nodes[0].x, dirty.nodes[0].color, dirty.links.length, dirty.nodes[1].collapsed], [2, '5', 0, MM.DEFAULT_COLOR, 1, true]);
   eq('sanitize of nothing', MM.sanitize(undefined), { nodes: [], links: [] });
 
   // view fitting
   const fv = MM.fitView(d.nodes, 400, 300);
-  eq('fit view puts every node on screen', d.nodes.every(n => n.x * fv.k + fv.x >= 0 && (n.x + MM.NODE_W) * fv.k + fv.x <= 400 && n.y * fv.k + fv.y >= 0 && (n.y + MM.NODE_H) * fv.k + fv.y <= 300), true);
+  eq('fit view puts every node on screen', d.nodes.every(n => n.x * fv.k + fv.x >= 0 && (n.x + MM.nodeSize(n).w) * fv.k + fv.x <= 400 && n.y * fv.k + fv.y >= 0 && (n.y + MM.nodeSize(n).h) * fv.k + fv.y <= 300), true);
 
   // undo / redo
   let h = MM.newHistory(MM.emptyMap());
@@ -572,6 +572,47 @@ async function aiTests() {
   eq('free symbols skip bound variables', [...ME.freeSymbols(ME.parse('integral(a*t, t, 0, x)'))].sort(), ['a', 'x']);
 }
 
+
+
+// ---------- mind map: compact boxes and corner details ----------
+{
+  eq('short text gives a tight box', [MM.nodeSize({ text: 'i' }).h, MM.nodeSize({ text: 'i' }).w < MM.nodeSize({ text: 'Fundamentals' }).w], [MM.NODE_H, true]);
+  eq('empty text uses the placeholder size', MM.nodeSize({ text: '' }), { w: MM.NODE_W, h: MM.NODE_H });
+  const long = MM.nodeSize({ text: 'x'.repeat(80) });
+  eq('long text wraps in a fixed width and grows taller', [long.h > MM.NODE_H, long.w <= MM.nodeSize({ text: 'x'.repeat(MM.WRAP_AT) }).w + 1], [true, true]);
+  eq('short info keeps 2-3 words and adds the dots', [
+    MM.shortInfo('1907'), MM.shortInfo('Albert Einstein'), MM.shortInfo('Objects in free fall accelerate equally'),
+    MM.shortInfo('  '), MM.shortInfo('Antidisestablishmentarianism-extraordinarily'), MM.shortInfo('Spacetime is smooth and continuous'),
+  ], ['1907', 'Albert Einstein', 'Objects in free…', '', 'Antidisestablishmenta…', 'Spacetime is smooth…']);
+  let m: any = MM.emptyMap();
+  m = MM.setCorners(m, { tl: ' Assumptions ', tr: 'Definition', bl: 'Year', br: '', zz: 'x' } as any);
+  eq('corner labels are cleaned', [m.corners, MM.enabledCorners(m)], [{ tl: 'Assumptions', tr: 'Definition', bl: 'Year' }, ['tl', 'tr', 'bl']]);
+  eq('no corners means no key', 'corners' in MM.setCorners(m, {}), false);
+  const r: any = MM.addNode(m, { text: 'Relativity', x: 0, y: 0 });
+  eq('adding a node keeps the corner setup', r.data.corners, m.corners);
+  let d2 = MM.updateNode(r.data, r.node.id, { info: { bl: ' 1907 ', br: 'Einstein', tl: '', tr: 'x'.repeat(500) } });
+  const inf = d2.nodes[0].info!;
+  eq('node info is trimmed, empty ones dropped, long ones capped', [inf.bl, inf.br, inf.tl, inf.tr!.length], ['1907', 'Einstein', undefined, MM.MAX_INFO]);
+  eq('clearing all info removes it', MM.updateNode(d2, r.node.id, { info: {} }).nodes[0].info, undefined);
+  eq('removing a node keeps the corner setup', MM.removeNode(d2, r.node.id).corners, m.corners);
+  const back = MM.sanitize(JSON.parse(JSON.stringify(d2)));
+  eq('corners and info survive a save and load', [back.corners, back.nodes[0].info!.bl], [m.corners, '1907']);
+  eq('junk corners are ignored', MM.sanitize({ nodes: [], links: [], corners: { tl: 5, tr: '  ' } }), { nodes: [], links: [] });
+  eq('corners need more room between boxes', [MM.cornerPad({}), MM.cornerPad({ corners: { bl: 'Year' } }).y, MM.cornerPad({ corners: { tl: 'a', br: 'b' } }).y], [{ x: 0, y: 0 }, MM.CORNER_H, MM.CORNER_H * 2]);
+  // layout with different box widths: nothing overlaps
+  let lay: any = MM.emptyMap();
+  const root: any = MM.addNode(lay, { text: 'Fundamentals', x: 0, y: 0 });
+  lay = root.data;
+  for (const t of ['A', 'Geometry', 'Square & Square Root', 'Infinity/Infinity']) lay = (MM.addNode(lay, { text: t, parentIds: [root.node.id] }) as any).data;
+  const overlap = (a: any, b: any) => { const sa = MM.nodeSize(a), sb = MM.nodeSize(b); return a.x < b.x + sb.w && b.x < a.x + sa.w && a.y < b.y + sb.h && b.y < a.y + sa.h; };
+  const noClash = (data: any) => data.nodes.every((a: any, i: number) => data.nodes.every((b: any, j: number) => i === j || !overlap(a, b)));
+  eq('new children never land on each other', noClash(lay), true);
+  eq('tidy keeps boxes apart (with and without corners)', [noClash(MM.tidy(lay)), noClash(MM.tidy(MM.setCorners(lay, { tl: 'a', br: 'b' })))], [true, true]);
+  const tight = MM.tidy(lay), roomy = MM.tidy(MM.setCorners(lay, { tl: 'a', br: 'b' }));
+  eq('corner details widen the layout', Math.max(...roomy.nodes.map((n: any) => n.y)) > Math.max(...tight.nodes.map((n: any) => n.y)), true);
+  const e2 = MM.edgeEndpoints({ id: '1', text: 'Fundamentals', x: 0, y: 0, color: 'slate' }, { id: '2', text: 'i', x: 300, y: 0, color: 'slate' })!;
+  eq('arrows start and end on the real box edges', [Math.round(e2.x1), Math.round(e2.x2)], [MM.nodeSize({ text: 'Fundamentals' }).w, 300]);
+}
 
 // ---------- Math lab: reading rows, sampling, surfaces, systems ----------
 {

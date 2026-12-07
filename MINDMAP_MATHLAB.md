@@ -36,6 +36,18 @@ Rules (as in Thinkspace):
 * **Move with children** drags a box together with everything under it.
 * **Tidy** lines the boxes up in layers when you want a clean layout.
 
+### Compact look and corner details
+
+Nodes are small grey boxes with no heavy borders, joined by thin grey arrows on a plain beige canvas, so more ideas fit on one screen.
+
+Each node can also carry up to four small extra facts, one at each corner. This is optional and set per map:
+
+1. When you tap **New map**, tick "Add small details in the corners" and name the corners you want (for example top-left *Assumptions*, top-right *Definition*, bottom-left *Year*, bottom-right *Inventor*). Leave a corner empty to not use it.
+2. For an existing map, open it and tap the settings button (gear) in the top bar to switch corners on, rename them or switch them off.
+3. Tap a node, then **Edit**, and fill in its corner facts. On the map, long texts are cut to 2–3 words followed by "…". The full text stays in the Edit sheet.
+
+Switching a corner off only hides it. What you typed stays saved.
+
 ### How many boxes?
 
 Each map is one document in your database, so the limit is the size of that document, not a server.

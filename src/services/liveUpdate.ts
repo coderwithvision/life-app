@@ -28,27 +28,45 @@ export async function startLiveUpdates(): Promise<void> {
   }
 }
 
+/** What the last check found out (shown in Settings, "Updates"), so a silent failure can be seen and reported. */
+let statusLine = 'Not checked yet.';
+export const getUpdateStatus = () => statusLine;
+export const appInfo = () => ({ build: Number(__BUILD_ID__) || 0, native: __NATIVE_ID__, feed: BASE || '(none)' });
+const setStatus = (msg: string) => { statusLine = `${new Date().toLocaleTimeString()}  ${msg}`; };
+const errText = (e: any) => String(e?.message || e?.code || e || 'unknown error').slice(0, 160);
+
 /** Looks at the feed and, if there is newer web code for this app, downloads it (it is applied by "Restart now" or the next start). */
 export async function checkForUpdate(): Promise<UpdateState> {
-  if (!isNativeApp() || !BASE) return { kind: 'idle' };
+  if (!isNativeApp()) { setStatus('Not the phone app.'); return { kind: 'idle' }; }
+  if (!BASE) { setStatus('This build has no update address.'); return { kind: 'idle' }; }
+  let step = 'reading the feed';
   try {
+    setStatus('Checking…');
     const res = await fetch(`${BASE}/version.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (!res.ok) return { kind: 'idle' };
+    if (!res.ok) { setStatus(`Feed answered ${res.status}.`); return { kind: 'idle' }; }
     const feed = (await res.json()) as Feed;
+    step = 'loading the updater';
     const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
+    step = 'asking the updater which version runs';
     const cur: any = await CapacitorUpdater.current();
     const running = cur?.bundle?.id === 'builtin' || !cur?.bundle?.version ? Number(__BUILD_ID__) || 0 : buildOf(cur.bundle.version);
     const plan = planUpdate(feed, running, __NATIVE_ID__);
-    if (plan === 'none') return { kind: 'idle' };
-    if (plan === 'needs-install') return { kind: 'needs-install', notes: feed.notes || '' };
+    if (plan === 'none') { setStatus(`Up to date (running build ${running}, feed build ${feed.build}).`); return { kind: 'idle' }; }
+    if (plan === 'needs-install') { setStatus(`Feed build ${feed.build} needs a fresh APK (shell ${feed.native} vs ${__NATIVE_ID__}).`); return { kind: 'needs-install', notes: feed.notes || '' }; }
 
+    step = 'listing downloaded versions';
     const listed: any = await CapacitorUpdater.list();
     const have = (listed?.bundles || []).find((b: any) => b.version === feed.version);
+    step = `downloading ${feed.version}`;
+    setStatus(`Downloading ${feed.version}…`);
     const bundle: any = have || (await CapacitorUpdater.download({ url: `${BASE}/${feed.url}`, version: feed.version }));
+    step = 'preparing the restart';
     await CapacitorUpdater.next({ id: bundle.id });
+    setStatus(`Version ${feed.version} is ready (running build ${running}).`);
     return { kind: 'ready', id: bundle.id, version: feed.version, notes: feed.notes || '' };
   } catch (e) {
     console.warn('Update check failed:', e);
+    setStatus(`Failed while ${step}: ${errText(e)}`);
     return { kind: 'idle' };
   }
 }

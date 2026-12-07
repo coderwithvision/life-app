@@ -22,10 +22,12 @@ export default function UpdateBanner() {
       const s = await checkForUpdate();
       if (alive && s.kind !== 'idle') { setState(s); setHidden(false); }
     };
-    const first = setTimeout(run, 4000); // let the app finish opening first
+    const first = setTimeout(run, 2500); // let the app finish opening first
     const onVisible = () => { if (document.visibilityState === 'visible') run(); };
+    const onManual = () => { last.current = 0; run(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { alive = false; clearTimeout(first); document.removeEventListener('visibilitychange', onVisible); };
+    window.addEventListener('life-check-update', onManual);
+    return () => { alive = false; clearTimeout(first); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('life-check-update', onManual); };
   }, []);
 
   if (hidden || state.kind === 'idle') return null;

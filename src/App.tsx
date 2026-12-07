@@ -81,6 +81,7 @@ import MindMapView from './components/MindMapView';
 // The maths screen pulls in a 3D library, so it is only loaded when opened.
 const MathLab = lazy(() => import('./components/MathLab'));
 import { signOut } from 'firebase/auth';
+import UpdateStatus from './components/UpdateStatus';
 import { auth } from './firebase';
 import { appSignOut } from './lib/nativeAuth';
 import { DeleteAccountModal } from './components/DeleteAccountModal';
@@ -5807,6 +5808,7 @@ function SettingsModal({
                     <p className="text-[11px] font-medium text-slate-400 truncate">{auth.currentUser?.email || getStoredUserSession()?.email}</p>
                   </div>
                 </div>
+                <UpdateStatus />
                 <button 
                   onClick={() => {
                     const uid = auth.currentUser?.uid;

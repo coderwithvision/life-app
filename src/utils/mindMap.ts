@@ -124,14 +124,14 @@ export function cleanCorners(raw: any): Corners | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: Corners = {};
   for (const k of CORNER_KEYS) {
-    const v = typeof raw[k] === 'string' ? raw[k].trim().slice(0, MAX_LABEL) : '';
-    if (v) out[k] = v;
+    // a corner is switched on when it is present; its name is optional (older maps have names, new ones don't)
+    if (typeof raw[k] === 'string') out[k] = raw[k].trim().slice(0, MAX_LABEL);
   }
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Corners that are switched on for this map (they have a label). */
-export const enabledCorners = (data: Pick<MapData, 'corners'>): CornerKey[] => CORNER_KEYS.filter((k) => !!data.corners?.[k]);
+/** Corners that are switched on for this map. */
+export const enabledCorners = (data: Pick<MapData, 'corners'>): CornerKey[] => CORNER_KEYS.filter((k) => typeof data.corners?.[k] === 'string');
 
 /** Changes which corners a map uses and what they are called. Details already typed into nodes are kept even when a corner is switched off. */
 export function setCorners(data: MapData, corners: Corners | undefined): MapData {

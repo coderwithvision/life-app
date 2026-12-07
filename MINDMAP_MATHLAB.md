@@ -36,17 +36,17 @@ Rules (as in Thinkspace):
 * **Move with children** drags a box together with everything under it.
 * **Tidy** lines the boxes up in layers when you want a clean layout.
 
-### Compact look and corner details
+### Compact look and corner sub-spaces
 
-Nodes are small grey boxes with no heavy borders, joined by thin grey arrows on a plain beige canvas, so more ideas fit on one screen.
+Nodes are small grey boxes with no heavy borders, joined by thin grey arrows on a plain beige canvas, so more ideas fit on one screen. The editor fills the space between the status bar and the tab bar; only the map inside moves (drag to pan, pinch to zoom).
 
-Each node can also carry up to four small extra facts, one at each corner. This is optional and set per map:
+Each node can also carry up to four small extra texts, one on each corner. This is optional and set per map:
 
-1. When you tap **New map**, tick "Add small details in the corners" and name the corners you want (for example top-left *Assumptions*, top-right *Definition*, bottom-left *Year*, bottom-right *Inventor*). Leave a corner empty to not use it.
-2. For an existing map, open it and tap the settings button (gear) in the top bar to switch corners on, rename them or switch them off.
-3. Tap a node, then **Edit**, and fill in its corner facts. On the map, long texts are cut to 2–3 words followed by "…". The full text stays in the Edit sheet.
+1. When you tap **New map**, tick "Add small sub-spaces on the corners" and tick the corners you want (top left, top right, bottom left, bottom right). There are no preset names: what goes in a corner is up to you.
+2. For an existing map, open it and tap the gear button in the top bar to tick or untick corners.
+3. Tap a node, then **Edit**, and type into its corner fields. On the map a corner text shows as a small bud on that corner of the node, cut to 2–3 words followed by "…". The full text stays in the Edit sheet.
 
-Switching a corner off only hides it. What you typed stays saved.
+Unticking a corner only hides it. What you typed stays saved.
 
 ### How many boxes?
 

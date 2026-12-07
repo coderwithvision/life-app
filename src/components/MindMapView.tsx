@@ -32,13 +32,12 @@ const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 3;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-const POSITION: Record<MM.CornerKey, string> = { tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right' };
-// Each detail hangs just outside its corner of the box, so the four never run into each other.
-const CORNER_STYLE: Record<MM.CornerKey, React.CSSProperties> = {
-  tl: { right: 'calc(100% - 8px)', bottom: 'calc(100% - 1px)', textAlign: 'right' },
-  tr: { left: 'calc(100% - 8px)', bottom: 'calc(100% - 1px)' },
-  bl: { right: 'calc(100% - 8px)', top: 'calc(100% - 1px)', textAlign: 'right' },
-  br: { left: 'calc(100% - 8px)', top: 'calc(100% - 1px)' },
+const POSITION: Record<MM.CornerKey, string> = { tl: 'Top left', tr: 'Top right', bl: 'Bottom left', br: 'Bottom right' };
+/** A slightly deeper shade of a node colour: the little buds on the corners use it, so they read as part of the node. */
+const deeper = (hex: string, by = 0.09) => {
+  const n = parseInt(hex.slice(1), 16);
+  const f = (v: number) => Math.round(v * (1 - by));
+  return `rgb(${f((n >> 16) & 255)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
 };
 
 // ---------------------------------------------------------------- one node on the canvas
@@ -55,6 +54,7 @@ const NodeBox = memo(function NodeBox(p: {
   const tone = TONE[p.node.color] || TONE.slate;
   const { w, h } = MM.nodeSize(p.node);
   const oneLine = h <= MM.NODE_H;
+  const budBg = deeper(tone.bg);
   return (
     <div
       data-node-id={p.node.id}
@@ -69,12 +69,21 @@ const NodeBox = memo(function NodeBox(p: {
         {p.node.text || <span className="opacity-50">New idea</span>}
       </span>
       {p.corners.map((k) => {
-        const text = MM.shortInfo(p.node.info?.[k]);
+        // two buds on the same edge share the width of the node, so they never run into each other
+        const sameEdge = k === 'tl' || k === 'tr' ? ['tl', 'tr'] : ['bl', 'br'];
+        const both = sameEdge.every((e) => p.corners.includes(e as MM.CornerKey) && !!MM.shortInfo(p.node.info?.[e as MM.CornerKey]));
+        const room = both ? Math.max(40, Math.floor((w + 20) / 2)) : Math.max(60, Math.min(130, w + 40));
+        const text = MM.shortInfo(p.node.info?.[k], 3, Math.max(4, Math.floor((room - 9) / 4.8)));
         if (!text) return null;
+        const top = k === 'tl' || k === 'tr' ? -(MM.CORNER_H - 3) : h - 3;
         return (
           <span
             key={k}
-            style={{ position: 'absolute', whiteSpace: 'nowrap', fontSize: MM.CORNER_FONT_PX, lineHeight: `${MM.CORNER_H - 1}px`, color: '#5b5b5f', fontWeight: 600, pointerEvents: 'none', ...CORNER_STYLE[k] }}
+            style={{
+              position: 'absolute', top, [k === 'tl' || k === 'bl' ? 'left' : 'right']: -4,
+              height: MM.CORNER_H, lineHeight: `${MM.CORNER_H}px`, padding: '0 5px', borderRadius: 6, background: budBg,
+              fontSize: MM.CORNER_FONT_PX, fontWeight: 600, color: '#3a3a3f', whiteSpace: 'nowrap', maxWidth: room, overflow: 'hidden', textOverflow: 'ellipsis',
+            } as React.CSSProperties}
           >
             {text}
           </span>
@@ -153,7 +162,7 @@ function EditSheet(p: {
         <div className="grid grid-cols-2 gap-1.5">
           {enabled.map((k) => (
             <label key={k} className="block min-w-0">
-              <span className="block text-[10px] font-bold text-slate-400 truncate">{p.corners[k]} · {POSITION[k]}</span>
+              <span className="block text-[10px] font-bold text-slate-400 truncate">{p.corners[k] ? `${p.corners[k]} · ` : ''}{POSITION[k]}</span>
               <input
                 value={info[k] || ''}
                 maxLength={MM.MAX_INFO}
@@ -215,31 +224,34 @@ function EditSheet(p: {
 
 // ---------------------------------------------------------------- corner details (optional, per map)
 
-const SCIENCE_EXAMPLE: MM.Corners = { tl: 'Assumptions', tr: 'Definition', bl: 'Year', br: 'Inventor' };
-const PLACEHOLDER: Record<MM.CornerKey, string> = { tl: 'Top left, e.g. Assumptions', tr: 'Top right, e.g. Definition', bl: 'Bottom left, e.g. Year', br: 'Bottom right, e.g. Inventor' };
-
-/** Four boxes laid out like the corners of a node. A corner with a name is switched on; leave it empty to switch it off. */
+/** Which corners of a node get a small extra space. Tick the ones you want; what goes in them is typed per node. */
 function CornersForm(p: { value: MM.Corners; onChange: (c: MM.Corners) => void }) {
+  const toggle = (k: MM.CornerKey) => {
+    const next = { ...p.value };
+    if (typeof next[k] === 'string') delete next[k];
+    else next[k] = '';
+    p.onChange(next);
+  };
   return (
-    <div className="space-y-2">
-      <p className="text-[12px] text-slate-500 leading-snug">
-        Small extra facts shown at the corners of every node. Name each corner (for example <b>Year</b> or <b>Inventor</b>), then fill it in per node. Leave a corner empty to not use it.
-      </p>
+    <div className="space-y-1.5">
+      <p className="text-[12px] text-slate-500">Tick the corners you want to use:</p>
       <div className="grid grid-cols-2 gap-1.5">
-        {MM.CORNER_KEYS.map((k) => (
-          <input
-            key={k}
-            value={p.value[k] || ''}
-            maxLength={MM.MAX_LABEL}
-            onChange={(e) => p.onChange({ ...p.value, [k]: e.target.value })}
-            placeholder={PLACEHOLDER[k]}
-            className="min-w-0 px-2.5 py-2 rounded-lg border border-slate-200 text-[12px] outline-none focus:border-sky-400"
-          />
-        ))}
+        {MM.CORNER_KEYS.map((k) => {
+          const on = typeof p.value[k] === 'string';
+          return (
+            <button
+              key={k}
+              type="button"
+              onClick={() => toggle(k)}
+              aria-pressed={on}
+              className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-[12px] font-bold text-left ${on ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-600'}`}
+            >
+              <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${on ? 'bg-white text-slate-900' : 'border border-slate-300'}`}>{on && <Check className="w-3 h-3" />}</span>
+              {POSITION[k]}
+            </button>
+          );
+        })}
       </div>
-      <button type="button" onClick={() => p.onChange(SCIENCE_EXAMPLE)} className="text-[12px] font-bold text-sky-600 active:text-sky-800">
-        Fill an example (Assumptions, Definition, Year, Inventor)
-      </button>
     </div>
   );
 }
@@ -248,9 +260,9 @@ function CornersSheet(p: { value: MM.Corners; onSave: (c: MM.Corners) => void; o
   const [c, setC] = useState<MM.Corners>(p.value);
   return (
     <div data-ui className="absolute inset-x-2 bottom-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 space-y-2.5">
-      <p className="text-[13px] font-extrabold text-slate-800">Corner details</p>
+      <p className="text-[13px] font-extrabold text-slate-800">Corner sub-spaces</p>
       <CornersForm value={c} onChange={setC} />
-      <p className="text-[11px] text-slate-400">Switching a corner off only hides it. What you typed stays saved and comes back if you switch it on again.</p>
+      <p className="text-[11px] text-slate-400">Unticking a corner only hides it. What you typed stays saved and comes back if you tick it again. Fill the corners in from a node's Edit sheet.</p>
       <div className="flex justify-end gap-2">
         <button onClick={p.onCancel} className="px-3 py-1.5 rounded-lg text-[13px] font-bold text-slate-500">Cancel</button>
         <button onClick={() => p.onSave(c)} className="px-4 py-1.5 rounded-lg bg-slate-900 text-[13px] font-bold text-white active:bg-slate-700">Save</button>
@@ -285,6 +297,32 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const [frameBottom, setFrameBottom] = useState(0);
+
+  // keep the editor above the tab bar (and the ad), and stop the page behind it from scrolling
+  useEffect(() => {
+    const html = document.documentElement, body = document.body;
+    const prev = [html.style.overflow, body.style.overflow];
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    const measure = () => {
+      const nav = document.querySelector('[data-bottom-nav]') as HTMLElement | null;
+      setFrameBottom(nav ? Math.max(0, Math.round(window.innerHeight - nav.getBoundingClientRect().top)) : 0);
+    };
+    measure();
+    const t1 = setTimeout(measure, 400), t2 = setTimeout(measure, 1500);
+    window.addEventListener('resize', measure);
+    const nav = document.querySelector('[data-bottom-nav]');
+    const ro = nav && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (nav && ro) ro.observe(nav);
+    const iv = setInterval(measure, 2000); // the ad banner can appear a moment later and move the tab bar
+    return () => {
+      html.style.overflow = prev[0]; body.style.overflow = prev[1];
+      clearTimeout(t1); clearTimeout(t2); clearInterval(iv);
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, []);
 
   const boxRef = useRef<HTMLDivElement>(null);
   const dataRef = useRef(data);
@@ -640,7 +678,12 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const icon = 'w-8 h-8 rounded-lg bg-white/80 flex items-center justify-center text-slate-600 disabled:opacity-30 active:bg-white shrink-0';
 
   return (
-    <div className="flex flex-col gap-1" style={{ height: 'calc(100dvh - 10rem - var(--ad-lift, 0px))', minHeight: 380 }}>
+    // The editor fills the screen between the status bar and the tab bar, so the page itself never scrolls;
+    // only the map inside moves (pan, zoom).
+    <div
+      className="fixed left-0 right-0 z-30 flex flex-col gap-1 px-2 pb-1 bg-slate-50"
+      style={{ top: 0, paddingTop: 'var(--safe-area-inset-top, env(safe-area-inset-top, 0px))', bottom: frameBottom, overscrollBehavior: 'none' }}
+    >
       {/* top bar: one slim row */}
       <div className="flex items-center gap-1">
         <button onClick={async () => { await flush(); onBack({ id: initial.id, title: title.trim() || 'Untitled map', data: dataRef.current, updatedAt: Date.now() }); }} className={icon} aria-label="Back to maps">
@@ -657,7 +700,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         <button onClick={doRedo} disabled={!hist.future.length} className={icon} aria-label="Redo"><Redo2 className="w-4 h-4" /></button>
         <button onClick={fit} className={icon} aria-label="Fit to screen"><Maximize2 className="w-4 h-4" /></button>
         <button onClick={doTidy} className={icon} aria-label="Tidy layout" title="Tidy layout"><LayoutGrid className="w-4 h-4" /></button>
-        <button onClick={() => { setEditId(null); setShowCorners(true); }} className={icon} aria-label="Corner details" title="Corner details"><Settings2 className="w-4 h-4" /></button>
+        <button onClick={() => { setEditId(null); setShowCorners(true); }} className={icon} aria-label="Corner sub-spaces" title="Corner sub-spaces"><Settings2 className="w-4 h-4" /></button>
       </div>
 
       {/* canvas: the map fills the space, with no frame */}
@@ -751,7 +794,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
 
         {/* action bar */}
         {!editNode && !linkMode && !showCorners && (
-          <div data-ui className="absolute bottom-6 inset-x-2 z-20 flex items-center gap-1.5 overflow-x-auto scrollbar-hide justify-center">
+          <div data-ui className="absolute bottom-5 inset-x-2 z-20 flex items-center gap-1.5 overflow-x-auto scrollbar-hide justify-center">
             {selected ? (
               <>
                 <button onClick={() => addChild(selected.id)} className={`${btn} bg-neutral-800 text-white`}><Plus className="w-3.5 h-3.5" /> Child</button>
@@ -801,7 +844,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
             onSave={(c) => {
               commit(MM.setCorners(dataRef.current, c));
               setShowCorners(false);
-              say(Object.values(c).some((v) => v && v.trim()) ? 'Corner details updated.' : 'Corner details are off.');
+              say(Object.keys(c).length ? 'Corner sub-spaces updated.' : 'Corner sub-spaces are off.');
               setTimeout(() => setView(MM.fitView(dataRef.current.nodes.filter((n) => !hidden.has(n.id)), size.w, size.h, 24, growFor(dataRef.current))), 0);
             }}
           />
@@ -916,10 +959,10 @@ export default function MindMapView() {
           </div>
           <label className="flex items-center gap-2 text-[12px] font-bold text-slate-600">
             <input type="checkbox" checked={useCorners} onChange={(e) => setUseCorners(e.target.checked)} className="w-4 h-4" />
-            Add small details in the corners of each node (optional)
+            Add small sub-spaces on the corners of each node (optional)
           </label>
           {useCorners && <CornersForm value={newCorners} onChange={setNewCorners} />}
-          {useCorners && <p className="text-[11px] text-slate-400">You can change this later with the settings button inside the map.</p>}
+          {useCorners && <p className="text-[11px] text-slate-400">You can change this later with the gear button inside the map.</p>}
         </div>
       )}
 

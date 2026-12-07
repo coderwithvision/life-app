@@ -586,8 +586,9 @@ async function aiTests() {
   ], ['1907', 'Albert Einstein', 'Objects in free…', '', 'Antidisestablishmenta…', 'Spacetime is smooth…']);
   let m: any = MM.emptyMap();
   m = MM.setCorners(m, { tl: ' Assumptions ', tr: 'Definition', bl: 'Year', br: '', zz: 'x' } as any);
-  eq('corner labels are cleaned', [m.corners, MM.enabledCorners(m)], [{ tl: 'Assumptions', tr: 'Definition', bl: 'Year' }, ['tl', 'tr', 'bl']]);
+  eq('corner labels are cleaned', [m.corners, MM.enabledCorners(m)], [{ tl: 'Assumptions', tr: 'Definition', bl: 'Year', br: '' }, ['tl', 'tr', 'bl', 'br']]);
   eq('no corners means no key', 'corners' in MM.setCorners(m, {}), false);
+  eq('corners can be on without a name', MM.enabledCorners(MM.setCorners(MM.emptyMap(), { tl: '', br: '' })), ['tl', 'br']);
   const r: any = MM.addNode(m, { text: 'Relativity', x: 0, y: 0 });
   eq('adding a node keeps the corner setup', r.data.corners, m.corners);
   let d2 = MM.updateNode(r.data, r.node.id, { info: { bl: ' 1907 ', br: 'Einstein', tl: '', tr: 'x'.repeat(500) } });
@@ -597,7 +598,7 @@ async function aiTests() {
   eq('removing a node keeps the corner setup', MM.removeNode(d2, r.node.id).corners, m.corners);
   const back = MM.sanitize(JSON.parse(JSON.stringify(d2)));
   eq('corners and info survive a save and load', [back.corners, back.nodes[0].info!.bl], [m.corners, '1907']);
-  eq('junk corners are ignored', MM.sanitize({ nodes: [], links: [], corners: { tl: 5, tr: '  ' } }), { nodes: [], links: [] });
+  eq('junk corners are ignored, empty names still switch a corner on', MM.sanitize({ nodes: [], links: [], corners: { tl: 5, tr: '  ' } }), { nodes: [], links: [], corners: { tr: '' } });
   eq('corners need more room between boxes', [MM.cornerPad({}), MM.cornerPad({ corners: { bl: 'Year' } }).y, MM.cornerPad({ corners: { tl: 'a', br: 'b' } }).y], [{ x: 0, y: 0 }, MM.CORNER_H, MM.CORNER_H * 2]);
   // layout with different box widths: nothing overlaps
   let lay: any = MM.emptyMap();

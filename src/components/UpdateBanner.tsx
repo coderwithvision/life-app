@@ -11,6 +11,7 @@ export default function UpdateBanner() {
   const [state, setState] = useState<UpdateState>({ kind: 'idle' });
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
   const last = useRef(0);
 
   useEffect(() => {
@@ -42,7 +43,7 @@ export default function UpdateBanner() {
         {state.kind === 'ready' ? (
           <>
             <div className="font-extrabold">Update ready</div>
-            <div className="text-slate-300 truncate">{state.notes || `Version ${state.version}`}</div>
+            <div className={failed ? 'text-rose-300' : 'text-slate-300 truncate'}>{failed ? `Could not restart: ${failed}` : state.notes || `Version ${state.version}`}</div>
           </>
         ) : (
           <>
@@ -54,7 +55,7 @@ export default function UpdateBanner() {
       {state.kind === 'ready' && (
         <button
           disabled={busy}
-          onClick={() => { setBusy(true); applyUpdate(state.id).catch(() => setBusy(false)); }}
+          onClick={() => { setBusy(true); setFailed(''); applyUpdate(state.id).catch((e) => { setBusy(false); setFailed(String(e?.message || e || 'failed').slice(0, 120)); }); }}
           className="px-3 py-1.5 rounded-lg bg-sky-500 text-[13px] font-extrabold active:bg-sky-600 disabled:opacity-60"
         >
           {busy ? 'Restarting…' : 'Restart now'}

@@ -36,12 +36,20 @@ const store = {
   del: (k: string) => { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 const fsPlugin = async () => { const m = await import('@capacitor/filesystem'); return { Filesystem: m.Filesystem, Directory: m.Directory }; };
-const webViewPlugin = async (): Promise<any> => {
+/** Capacitor plugin objects must never be returned straight from an async function: the promise machinery would treat them as
+ * "thenable" and wait for ever. They travel inside a plain wrapper object instead. */
+const webViewPlugin = async (): Promise<{ wv: any }> => {
   const core: any = await import('@capacitor/core');
   const wv = core.WebView ?? core.Capacitor?.Plugins?.WebView;
   if (!wv?.setServerBasePath) throw new Error('This phone app cannot switch web versions (WebView plugin missing).');
-  return wv;
+  return { wv };
 };
+/** A native call that never answers must show up as an error, not as a button that says "Restarting…" for ever. */
+const within = <T,>(p: Promise<T>, ms: number, what: string): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${what} did not answer within ${Math.round(ms / 1000)} s`)), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
 
 /** What the last check found out (shown on the More tab, "Updates"), so a silent failure can be seen and reported. */
 let statusLine = 'Not checked yet.';
@@ -62,8 +70,8 @@ export async function startLiveUpdates(): Promise<void> {
     if (store.get(K_TRIAL) === RUN_VERSION) {
       setTimeout(async () => {
         try {
-          const wv = await webViewPlugin();
-          await wv.persistServerBasePath();
+          const { wv } = await webViewPlugin();
+          await within(wv.persistServerBasePath(), 8000, 'Saving the version');
           store.set(K_ACTIVE, RUN_VERSION);
           store.del(K_TRIAL);
           setStatus(`Version ${RUN_VERSION} is now permanent.`);
@@ -156,11 +164,21 @@ export async function checkForUpdate(): Promise<UpdateState> {
 
 /** Switches to the downloaded version right now (the screen reloads). Not permanent until the new version has run for a few seconds. */
 export async function applyUpdate(version: string): Promise<void> {
-  const { Filesystem, Directory } = await fsPlugin();
-  const { uri } = await Filesystem.getUri({ path: `${DIR}/${version}`, directory: Directory.Data });
-  const path = uri.replace(/^file:\/\//, '');
-  const wv = await webViewPlugin();
-  store.set(K_TRIAL, version);
-  setStatus(`Switching to ${version}…`);
-  await wv.setServerBasePath({ path });
+  let step = 'finding the downloaded files';
+  try {
+    const { Filesystem, Directory } = await fsPlugin();
+    const { uri } = await within(Filesystem.getUri({ path: `${DIR}/${version}`, directory: Directory.Data }), 8000, 'Finding the folder');
+    const path = uri.replace(/^file:\/\//, '');
+    step = 'reaching the web view';
+    const { wv } = await webViewPlugin();
+    store.set(K_TRIAL, version);
+    step = 'switching';
+    setStatus(`Switching to ${version} (${path})…`);
+    await within(wv.setServerBasePath({ path }), 10000, 'The switch');
+    setStatus(`Switch to ${version} was accepted; waiting for the screen to reload…`);
+  } catch (e) {
+    store.del(K_TRIAL);
+    setStatus(`Failed while ${step}: ${errText(e)}`);
+    throw e;
+  }
 }

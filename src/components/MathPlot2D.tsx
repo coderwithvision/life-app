@@ -154,6 +154,15 @@ export default function MathPlot2D(props: Props) {
             ctx.beginPath(); ctx.arc(X(P.odeStart.x), Y(P.odeStart.y), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
             break;
           }
+          case 'ode2': {
+            // y(x) solid, y'(x) thin dashed, and a dot where it starts (x = 0)
+            const sol = MP.rk4Second(part.f.f, part.init.y0, part.init.v0, b.xmin - (b.xmax - b.xmin), b.xmax + (b.xmax - b.xmin), 1600);
+            strokeLines([sol.v], rgba(col, 0.55), 1.8, [6, 5]);
+            strokeLines([sol.y], col, 3);
+            ctx.fillStyle = '#ffffff'; ctx.strokeStyle = col; ctx.lineWidth = 2.5;
+            ctx.beginPath(); ctx.arc(X(0), Y(part.init.y0), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            break;
+          }
           case 'area': {
             const pts: number[] = [];
             const steps = 200;

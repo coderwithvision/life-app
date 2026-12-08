@@ -32,6 +32,7 @@ export type Part =
   | { kind: 'polar'; f: Fn; t0: number; t1: number }
   | { kind: 'ineq2'; f: Fn; op: '<' | '<=' | '>' | '>=' }
   | { kind: 'ode'; f: Fn }
+  | { kind: 'ode2'; f: Fn; init: { y0: number; v0: number } }
   | { kind: 'area'; f: Fn; a: number; b: number; value: number }
   | { kind: 'surface'; f: Fn }
   | { kind: 'implicit3'; f: Fn }
@@ -62,6 +63,7 @@ type Draft =
   | { kind: 'polar'; node: ME.Node; t: [number, number] }
   | { kind: 'ineq2'; node: ME.Node; op: '<' | '<=' | '>' | '>=' }
   | { kind: 'ode'; node: ME.Node }
+  | { kind: 'ode2'; node: ME.Node }
   | { kind: 'area'; node: ME.Node; a: ME.Node; b: ME.Node }
   | { kind: 'surface'; node: ME.Node }
   | { kind: 'implicit3'; node: ME.Node }
@@ -138,8 +140,16 @@ function draftOne(raw: string, ranges: Record<string, [number, number]>): Draft 
   const s = raw.trim();
   if (!s) throw new ME.MathError('');
 
+  // y'' = f(x, y, v)   (v stands for y')
+  let m = /^(?:d\s*2\s*y\s*\/\s*d\s*x\s*2|y\s*(?:''|′′|″))\s*=\s*(.+)$/i.exec(s);
+  if (m) {
+    const node = ME.prepare(m[1]);
+    checkVars(node, ['x', 'y', 'v'], 'A second-order differential equation');
+    return { kind: 'ode2', node };
+  }
+
   // y' = f(x, y)
-  let m = /^(?:d\s*y\s*\/\s*d\s*x|y\s*['′])\s*=\s*(.+)$/i.exec(s);
+  m = /^(?:d\s*y\s*\/\s*d\s*x|y\s*['′])\s*=\s*(.+)$/i.exec(s);
   if (m) {
     const node = ME.prepare(m[1]);
     checkVars(node, ['x', 'y'], 'A differential equation');
@@ -218,6 +228,7 @@ const argsFor = (d: Draft): string[] => {
   switch (d.kind) {
     case 'explicit': case 'area': return ['x'];
     case 'implicit2': case 'ineq2': case 'ode': case 'surface': return ['x', 'y'];
+    case 'ode2': return ['x', 'y', 'v'];
     case 'implicit3': return ['x', 'y', 'z'];
     case 'param2': case 'curve3': return ['t'];
     case 'polar': return ['theta'];
@@ -229,7 +240,7 @@ const nodesOf = (d: Draft): ME.Node[] => ('nodes' in d ? d.nodes : d.kind === 'a
 
 const LABELS: Record<string, string> = {
   explicit: 'Curve y = f(x)', implicit2: 'Implicit curve', param2: 'Parametric curve', polar: 'Polar curve', ineq2: 'Shaded region',
-  ode: 'Differential equation', area: 'Area under a curve', surface: 'Surface z = f(x, y)', implicit3: 'Implicit surface',
+  ode: 'Differential equation', ode2: 'Second-order differential equation (solved step by step; v means y′)', area: 'Area under a curve', surface: 'Surface z = f(x, y)', implicit3: 'Implicit surface',
   curve3: '3D curve', psurface: 'Parametric surface',
 };
 
@@ -271,7 +282,8 @@ export function parseRow(input: string): ParsedRow {
     const nodes = nodesOf(d);
     const args = argsFor(d);
     const params = collectParams(nodes, args);
-    const fns = nodes.map((n) => ME.compile(n, args, params));
+    if (d.kind === 'ode2') params.push('v0', 'y0');
+    const fns = nodes.map((n) => ME.compile(n, args, params.filter((q) => q !== 'y0' && q !== 'v0')));
     const dim: 2 | 3 = ['surface', 'implicit3', 'curve3', 'psurface'].includes(d.kind) ? 3 : 2;
     let part: Part;
     switch (d.kind) {
@@ -281,6 +293,7 @@ export function parseRow(input: string): ParsedRow {
       case 'polar': part = { kind: 'polar', f: fns[0], t0: d.t[0], t1: d.t[1] }; break;
       case 'ineq2': part = { kind: 'ineq2', f: fns[0], op: d.op }; break;
       case 'ode': part = { kind: 'ode', f: fns[0] }; break;
+      case 'ode2': part = { kind: 'ode2', f: fns[0], init: { y0: paramDefault('y0'), v0: paramDefault('v0') } }; break;
       case 'surface': part = { kind: 'surface', f: fns[0] }; break;
       case 'implicit3': part = { kind: 'implicit3', f: fns[0] }; break;
       case 'curve3': part = { kind: 'curve3', fx: fns[0], fy: fns[1], fz: fns[2], t0: d.t[0], t1: d.t[1] }; break;
@@ -292,7 +305,9 @@ export function parseRow(input: string): ParsedRow {
         break;
       }
     }
-    const setParams = setAll(fns);
+    const setParams = part.kind === 'ode2'
+      ? (values: Record<string, number>) => { fns[0].setParams(values); (part as Extract<Part, { kind: 'ode2' }>).init = { y0: values.y0 ?? paramDefault('y0'), v0: values.v0 ?? paramDefault('v0') }; }
+      : setAll(fns);
     const row: ParsedRow = { ok: true, dim, part, params, setParams, label: LABELS[d.kind] };
     // when diff(...) or integral(f, x) was worked out, show what it became
     if (/diff|integral/i.test(original) && d.kind !== 'area') {
@@ -308,6 +323,10 @@ export function parseRow(input: string): ParsedRow {
     return { ok: false, error: 'Could not read this equation.' };
   }
 }
+
+/** Where a slider starts. Most start at 1; the starting slope of a second-order equation starts at 0. */
+const PARAM_DEFAULTS: Record<string, number> = { v0: 0, y0: 1 };
+export const paramDefault = (name: string): number => (name in PARAM_DEFAULTS ? PARAM_DEFAULTS[name] : 1);
 
 function collectParams(nodes: ME.Node[], args: string[]): string[] {
   const out = new Set<string>();
@@ -437,6 +456,36 @@ export function rk4Path(f: (x: number, y: number) => number, x0: number, y0: num
   const rev: number[] = [];
   for (let i = back.length - 2; i >= 0; i -= 2) rev.push(back[i], back[i + 1]);
   return [...rev, x0, y0, ...run(1)];
+}
+
+/**
+ * Solution of y'' = f(x, y, v) with y(0) = y0 and y'(0) = v0 (v stands for y'), both directions, by Runge-Kutta 4.
+ * Returns two polylines: y(x) and y'(x).
+ */
+export function rk4Second(f: (x: number, y: number, v: number) => number, y0: number, v0: number, xmin: number, xmax: number, steps = 1200): { y: number[]; v: number[] } {
+  const span = Math.max(xmax, 0) - Math.min(xmin, 0);
+  const h = span > 0 ? span / steps : 0.01;
+  const run = (dir: 1 | -1) => {
+    const ys: number[] = [], vs: number[] = [];
+    let x = 0, y = y0, v = v0;
+    const st = h * dir;
+    for (let i = 0; i < steps * 2; i++) {
+      if ((dir === 1 && x > xmax) || (dir === -1 && x < xmin)) break;
+      const a1 = f(x, y, v);
+      const y2 = y + (st / 2) * v, v2 = v + (st / 2) * a1, a2 = f(x + st / 2, y2, v2);
+      const y3 = y + (st / 2) * v2, v3 = v + (st / 2) * a2, a3 = f(x + st / 2, y3, v3);
+      const y4 = y + st * v3, v4 = v + st * a3, a4 = f(x + st, y4, v4);
+      const ny = y + (st / 6) * (v + 2 * v2 + 2 * v3 + v4);
+      const nv = v + (st / 6) * (a1 + 2 * a2 + 2 * a3 + a4);
+      if (!Number.isFinite(ny) || !Number.isFinite(nv) || Math.abs(ny) > 1e6 || Math.abs(nv) > 1e6) break;
+      x += st; y = ny; v = nv;
+      ys.push(x, y); vs.push(x, v);
+    }
+    return { ys, vs };
+  };
+  const rev = (a: number[]) => { const o: number[] = []; for (let i = a.length - 2; i >= 0; i -= 2) o.push(a[i], a[i + 1]); return o; };
+  const b = run(-1), fw = run(1);
+  return { y: [...rev(b.ys), 0, y0, ...fw.ys], v: [...rev(b.vs), 0, v0, ...fw.vs] };
 }
 
 /** Does the point satisfy the inequality? (f op 0) */

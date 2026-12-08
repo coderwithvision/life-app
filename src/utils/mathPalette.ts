@@ -35,6 +35,45 @@ const CALCULUS: Group = {
   ],
 };
 
+
+// ---- equations from physics: ready to draw, with sliders for the numbers that matter ----
+const PHYS_OSC_2D: Group = {
+  id: 'ph-osc', title: 'Oscillations', hint: 'x is time. In "y″ =" equations v means the speed y′; y0 and v0 (sliders) are the start position and speed',
+  chips: [
+    set('Simple harmonic motion', "y'' = -w^2*y", 2), set('Damped oscillator', "y'' = -w^2*y - c*v", 2), set('Driven oscillator', "y'' = -y - 0.2*v + f*cos(w*x)", 2),
+    set('Pendulum, any angle', "y'' = -g*sin(y)", 2), set('Van der Pol', "y'' = m*(1 - y^2)*v - y", 2), set('Falling with drag', "y'' = -g - c*v", 2),
+    set('Closed form A·cos(ωx+φ)', 'y = a*cos(w*x + p)', 2), set('Phase portrait (SHM)', '(a*cos(w*t), -a*w*sin(w*t)) for t in [0, 2*pi]', 2),
+  ],
+};
+const PHYS_GROWTH_2D: Group = {
+  id: 'ph-growth', title: 'Growth & decay', hint: "Tap the graph to choose where a solution starts",
+  chips: [set('Logistic growth', "y' = r*y*(1 - y/5)", 2), set('Radioactive decay', "y' = -k*y", 2), set("Newton's cooling", "y' = -k*(y - 2)", 2), set('Exponential growth', "y' = k*y", 2)],
+};
+const PHYS_HEAT_2D: Group = {
+  id: 'ph-heat', title: 'Heat & waves', hint: 'k = how fast heat spreads, s = time (slide it and watch)',
+  chips: [
+    set('Heat spreading from a point', 'y = 3*e^(-x^2/(4*k*s))/sqrt(k*s)', 2), set('Heat in a rod, mode n', 'y = 4*sin(n*pi*x/10)*e^(-k*s*(n*pi/10)^2)', 2),
+    set('Travelling wave', 'y = 2*sin(x - c*s)', 2), set('Standing wave', 'y = 3*sin(n*x)*cos(c*s)', 2),
+  ],
+};
+const PHYS_QUANTUM_2D: Group = {
+  id: 'ph-quantum', title: 'Schrödinger', hint: 'Solve ψ″ = 2(V − E)ψ for an oscillator: slide q (the energy) to 0.5, 2.5, 4.5 for even states; set y0 = 0, v0 = 1 and q = 1.5, 3.5 for odd ones. Any other energy blows up',
+  chips: [
+    set('Solve it: oscillator, energy q', "y'' = 2*(x^2/2 - q)*y", 2),
+    set('Particle in a box ψₙ', 'y = 3*sin(n*pi*x/10)*max(0, sign(x)*sign(10 - x))', 2), set('Box probability |ψₙ|²', 'y = 6*sin(n*pi*x/10)^2*max(0, sign(x)*sign(10 - x))', 2),
+    set('Oscillator ψ₀', 'y = 3*e^(-x^2/2)', 2), set('Oscillator ψ₁', 'y = 3*x*e^(-x^2/2)', 2), set('Oscillator ψ₂', 'y = 3*(2*x^2 - 1)*e^(-x^2/2)', 2),
+    set('Oscillator |ψ₂|²', 'y = 3*(2*x^2 - 1)^2*e^(-x^2)', 2), set('Hydrogen 1s, radial probability', 'y = 10*x^2*e^(-2*x)', 2),
+  ],
+};
+const PHYS_REL_2D: Group = {
+  id: 'ph-rel', title: 'Relativity', hint: 'Speeds: x is in tenths of the speed of light, so x = 10 is c. The field equations themselves cannot be drawn; these are what they predict',
+  chips: [
+    set('Time dilation γ(v)', 'y = 1/sqrt(1 - (x/10)^2)', 2), set('Length contraction', 'y = 5*sqrt(1 - (x/10)^2)', 2), set('E = mc² (x is mass)', 'y = x*c^2', 2),
+    set('Kinetic energy, relativistic', 'y = 10*(1/sqrt(1 - (x/10)^2) - 1)', 2), set('Kinetic energy, Newton', 'y = x^2/20', 2), set('Adding speeds', 'y = (x + w)/(1 + x*w/100)', 2),
+    set('Clock rate near a mass', 'y = 5*sqrt(1 - 2*m/x)', 2), set('Orbit that turns (Mercury)', 'r = 4/(1 + 0.5*cos(k*theta)) for theta in [0, 14*pi]', 2),
+  ],
+};
+
 export const PALETTE_2D: Group[] = [
   BASICS, TRIG, LOGEXP, CALCULUS,
   {
@@ -68,7 +107,33 @@ export const PALETTE_2D: Group[] = [
       set('Circle ∩ line', 'x^2 + y^2 = 4 ; y = x', 2), set('Parabola ∩ line', 'y = x^2 ; y = x + 2', 2),
     ],
   },
+  PHYS_OSC_2D, PHYS_GROWTH_2D, PHYS_HEAT_2D, PHYS_QUANTUM_2D, PHYS_REL_2D,
 ];
+
+
+const PHYS_HEAT_3D: Group = {
+  id: 'ph3-heat', title: 'Heat & waves', hint: 'In the surfaces below y is time unless a slider s says so',
+  chips: [
+    set('Heat spreading u(x, time y)', 'z = 2*e^(-x^2/(2*k*(y + 5.5)))/sqrt(k*(y + 5.5)/2)', 3), set('Heat fading in a rod', 'z = 4*sin(x)*e^(-k*(y + 5)/3)', 3),
+    set('Heat on a plate (slide s)', 'z = 4*sin(x)*sin(y)*e^(-k*s)', 3), set('Travelling wave', 'z = 2*sin(x - c*y)', 3),
+    set('Standing wave', 'z = 3*sin(x)*cos(c*y)', 3), set('Drum (slide s)', 'z = 3*sin(x)*sin(y)*cos(c*s)', 3),
+  ],
+};
+const PHYS_QUANTUM_3D: Group = {
+  id: 'ph3-quantum', title: 'Schrödinger', hint: 'Probability |ψ|². y is time in the first two',
+  chips: [
+    set('Wave packet spreading', 'z = 4/sqrt(1 + (y/3)^2)*e^(-(x - q*y)^2/(1 + (y/3)^2))', 3),
+    set('Box: two states beating', 'z = 2*(sin(x)^2 + sin(2*x)^2 + 2*sin(x)*sin(2*x)*cos(3*y/2))*max(0, sign(x)*sign(pi - x))', 3),
+    set('2D oscillator ground state', 'z = 4*e^(-(x^2 + y^2))', 3), set('Two-source interference', 'z = cos(k*sqrt((x + 2)^2 + y^2)) + cos(k*sqrt((x - 2)^2 + y^2))', 3),
+  ],
+};
+const PHYS_REL_3D: Group = {
+  id: 'ph3-rel', title: 'Relativity', hint: 'What Einstein’s equations predict: curved space around a mass, and light cones',
+  chips: [
+    set('Space curved by a mass (Flamm)', 'z = 1.5*sqrt(2*m*(sqrt(x^2 + y^2) - 2*m))', 3), set('Gravity well', 'z = -6*m/sqrt(x^2 + y^2 + 1)', 3),
+    set('Light cone (c = 1)', 'x^2 + y^2 = z^2', 3),
+  ],
+};
 
 export const PALETTE_3D: Group[] = [
   BASICS, TRIG, LOGEXP, CALCULUS,
@@ -104,6 +169,7 @@ export const PALETTE_3D: Group[] = [
       set('Sphere ∩ 2 planes', 'x^2 + y^2 + z^2 = 3 ; x = y ; z = 1', 3), set('3 planes', 'x + y + z = 6 ; x - y = 0 ; z = 2*x', 3),
     ],
   },
+  PHYS_HEAT_3D, PHYS_QUANTUM_3D, PHYS_REL_3D,
 ];
 
 export const ALL_SET_CHIPS = (): Chip[] => [...PALETTE_2D, ...PALETTE_3D].flatMap((g) => g.chips).filter((c) => c.set);

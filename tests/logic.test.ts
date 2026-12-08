@@ -730,6 +730,61 @@ async function aiTests() {
   const badIns = [...PALETTE_2D, ...PALETTE_3D].flatMap((g) => g.chips).filter((c) => !c.set && (c.back || 0) > c.text.length).map((c) => c.label);
   eq('insert chips keep the caret inside', badIns, []);
 
+  // physics examples
+  {
+    const run = (text: string, vals: Record<string, number>) => {
+      const r = MP.parseRow(text) as any;
+      if (!r.ok) return null;
+      r.setParams(vals);
+      return r;
+    };
+    const near = (poly: number[], x: number) => { let best = 1e9, y = NaN; for (let i = 0; i < poly.length; i += 2) { const d = Math.abs(poly[i] - x); if (d < best) { best = d; y = poly[i + 1]; } } return y; };
+    const r = (v: number, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
+    // simple harmonic motion: y'' = -w^2 y with y(0) = 1, y'(0) = 0 is cos(w x)
+    const shm = run("y'' = -w^2*y", { w: 2, y0: 1, v0: 0 });
+    eq('second-order equation is read as ode2', shm?.part.kind, 'ode2');
+    const sol = MP.rk4Second(shm.part.f.f, shm.part.init.y0, shm.part.init.v0, -10, 10, 2000);
+    eq('SHM matches cos(2x), forwards and backwards', [r(near(sol.y, 1)), r(Math.cos(2)), r(near(sol.y, -3)), r(Math.cos(6))], [r(Math.cos(2)), r(Math.cos(2)), r(Math.cos(6)), r(Math.cos(6))]);
+    eq('SHM speed is -2 sin(2x)', r(near(sol.v, 0.7), 2), r(-2 * Math.sin(1.4), 2));
+    eq('starting values come from y0 and v0', [shm.part.init.y0, shm.part.init.v0], [1, 0]);
+    eq('v0 starts at 0 and everything else at 1', [MP.paramDefault('v0'), MP.paramDefault('w'), MP.paramDefault('y0')], [0, 1, 1]);
+    eq('ode2 sliders include y0 and v0', [...(MP.parseRow("y'' = -w^2*y") as any).params].sort(), ['v0', 'w', 'y0']);
+    eq('ode2 refuses t', MP.parseRow("y'' = -t").ok, false);
+    // damped oscillator loses energy
+    const dmp = run("y'' = -w^2*y - c*v", { w: 3, c: 1, y0: 1, v0: 0 });
+    const dsol = MP.rk4Second(dmp.part.f.f, 1, 0, 0, 20, 4000);
+    eq('damped oscillator dies away', Math.abs(near(dsol.y, 19)) < 0.001, true);
+    // Schrödinger: only the right energy stays bounded
+    const q = (e: number) => { const q1 = run("y'' = 2*(x^2/2 - q)*y", { q: e, y0: 1, v0: 0 }); return MP.rk4Second(q1.part.f.f, 1, 0, 0, 4, 2000).y; };
+    eq('energy 0.5 gives the bound ground state', [Math.abs(near(q(0.5), 3)) < 0.03, Math.abs(near(q(1), 4)) > 5], [true, true]);
+    // pendulum: small angles behave like SHM
+    const pen = run("y'' = -g*sin(y)", { g: 1, y0: 0.05, v0: 0 });
+    eq('pendulum swings back at about 2 pi', r(near(MP.rk4Second(pen.part.f.f, 0.05, 0, 0, 7, 3000).y, 2 * Math.PI), 2), 0.05);
+    // relativity
+    const lor = run('y = 1/sqrt(1 - (x/10)^2)', {});
+    eq('Lorentz factor at 0.8 c', [r(lor.part.f.f(8)), r(lor.part.f.f(0))], [r(5 / 3), 1]);
+    const pk = run('y = 10*(1/sqrt(1 - (x/10)^2) - 1)', {}), nw = run('y = x^2/20', {});
+    eq('relativistic and Newton energy agree for slow speeds', r(pk.part.f.f(0.5), 3), r(nw.part.f.f(0.5), 3));
+    const add = run('y = (x + w)/(1 + x*w/100)', { w: 10 });
+    eq('speeds never add past c', r(add.part.f.f(10), 6), 10);
+    const clk = run('y = 5*sqrt(1 - 2*m/x)', { m: 1 });
+    eq('clock stops at the horizon', [r(clk.part.f.f(2)), Number.isNaN(clk.part.f.f(1))], [0, true]);
+    const orbit = run('r = 4/(1 + 0.5*cos(k*theta)) for theta in [0, 14*pi]', { k: 1 });
+    eq('orbit is a polar curve', orbit.part.kind, 'polar');
+    eq('orbit closest point is 4/1.5', r(orbit.part.f.f(0), 4), r(4 / 1.5, 4));
+    // heat: spreading keeps the total heat (area) and lowers the peak
+    const h = (s: number) => run('y = 3*e^(-x^2/(4*k*s))/sqrt(k*s)', { k: 1, s });
+    const area = (f: (x: number) => number) => ME.integrate(f, -40, 40, 4000);
+    eq('heat keeps its total and spreads out', [r(area(h(1).part.f.f), 2) === r(area(h(4).part.f.f), 2), h(4).part.f.f(0) < h(1).part.f.f(0)], [true, true]);
+    // wave packet and box
+    const wp = (t: number) => run('z = 4/sqrt(1 + (y/3)^2)*e^(-(x - q*y)^2/(1 + (y/3)^2))', { q: 1 }).part.f.f(1 * t, t);
+    eq('wave packet follows x = q·t and gets lower', [r(wp(0), 3), wp(6) < wp(0)], [4, true]);
+    const box = run('y = 3*sin(n*pi*x/10)*max(0, sign(x)*sign(10 - x))', { n: 2 });
+    eq('particle in a box: zero outside the walls', [box.part.f.f(-1), box.part.f.f(11), r(box.part.f.f(2.5), 3)], [0, 0, 3]);
+    const flamm = run('z = 1.5*sqrt(2*m*(sqrt(x^2 + y^2) - 2*m))', { m: 1 });
+    eq('curved space has a hole at the horizon', [Number.isNaN(flamm.part.f.f(1, 0)), r(flamm.part.f.f(2, 0))], [true, 0]);
+  }
+
   // axes
   eq('nice ticks', [MP.niceTicks(-10, 10, 4), MP.niceTicks(0, 1, 5)], [[-10, -5, 0, 5, 10], [0, 0.2, 0.4, 0.6, 0.8, 1]]);
   eq('tick labels', [MP.formatTick(0), MP.formatTick(2.5), MP.formatTick(1e6), MP.formatTick(0.00001)], ['0', '2.5', '1e6', '1e-5']);

@@ -160,7 +160,7 @@ export default function MathLab() {
     for (const x of parsed) if (x.p.ok && !x.problem) x.p.params.forEach((n) => s.add(n));
     return [...s].sort();
   }, [parsed]);
-  const values = useMemo(() => Object.fromEntries(paramNames.map((n) => [n, params[n] ?? 1])), [paramNames, params]);
+  const values = useMemo(() => Object.fromEntries(paramNames.map((n) => [n, params[n] ?? MP.paramDefault(n)])), [paramNames, params]);
   const paramsKey = useMemo(() => JSON.stringify(values), [values]);
   useMemo(() => { for (const x of parsed) if (x.p.ok) x.p.setParams(values); }, [parsed, values]);
 
@@ -243,6 +243,7 @@ export default function MathLab() {
         </div>
         {part.kind === 'area' && <div className="text-[12px] font-bold text-slate-700">Area = {fmtNum(MP.areaValue(part))}</div>}
         {part.kind === 'ode' && <div className="text-[12px] font-semibold text-slate-500">Tap the graph to choose where the solution starts (now at {fmtNum(ode.x)}, {fmtNum(ode.y)}).</div>}
+        {part.kind === 'ode2' && <div className="text-[12px] font-semibold text-slate-500">Solid line: y. Dashed line: its slope v = y′. It starts at x = 0 with y = y0 and slope v0 (sliders below).</div>}
         {part.kind === 'system' && part.dim === 2 && (
           <div className="text-[12px] font-bold text-slate-700">
             {sol && sol.length ? `Meet at ${sol.slice(0, 8).map((q) => `(${fmtNum(q[0])}, ${fmtNum(q[1])})`).join('  ')}${sol.length > 8 ? ' …' : ''}` : 'They do not meet in this window.'}
@@ -352,7 +353,7 @@ export default function MathLab() {
                     aria-label={`Slider for ${n}`}
                   />
                   <button
-                    onClick={() => { const next = R === 1 ? 10 : R === 10 ? 100 : 1; setRanges((r) => ({ ...r, [n]: next })); setParams((p) => ({ ...p, [n]: clampNum(p[n] ?? 1, -next, next) })); }}
+                    onClick={() => { const next = R === 1 ? 10 : R === 10 ? 100 : 1; setRanges((r) => ({ ...r, [n]: next })); setParams((p) => ({ ...p, [n]: clampNum(p[n] ?? MP.paramDefault(n), -next, next) })); }}
                     className="px-2 py-1 rounded-md bg-slate-100 text-[11px] font-bold text-slate-600 active:bg-slate-200 shrink-0"
                     aria-label="Change the slider range"
                   >

@@ -107,3 +107,17 @@ Functions: sin cos tan sec csc cot asin acos atan sinh cosh tanh sqrt cbrt abs e
 * Guarantee that nothing is missed. It samples on a grid, so a very thin surface, a sharp spike, or a curve that only just touches another can be skipped. Zoom in or shrink the box to see more.
 * Draw outside the window or box. On a phone the 3D grid is about 90x90 for surfaces and 40x40x40 for solids (64 with **Sharper**).
 * Equation limits: up to 8 rows, and up to 3 equations joined with `;`.
+
+
+## Physics equations in the Math lab
+
+Under the palette in both tabs there are ready-made groups. Tap one to fill a row, then drag the sliders.
+
+2D tab:
+- **Oscillations**: simple harmonic motion `y'' = -w^2*y`, damped, driven, pendulum (any angle), Van der Pol, falling with drag. These are solved step by step; x is time. `v` means the speed `y'`. The solid line is y, the dashed line is its slope. They start at x = 0 with the sliders `y0` (position) and `v0` (speed). A phase portrait chip draws position against speed.
+- **Growth & decay**: logistic growth, radioactive decay, Newton's cooling (tap the graph to choose where the solution starts).
+- **Heat & waves**: heat spreading from a point and heat in a rod (slider `s` is time), travelling and standing waves.
+- **Schrödinger**: the oscillator equation solved numerically (slide the energy `q` to 0.5, 2.5, 4.5 and watch only those stay bounded), particle in a box, oscillator states, hydrogen 1s.
+- **Relativity**: time dilation, length contraction, E = mc², relativistic vs Newtonian energy, adding speeds, clock rate near a mass, and an orbit that turns (Mercury's perihelion). Einstein's field equations cannot be drawn directly, so these show what they predict.
+
+3D tab: heat spreading and fading (y is time), a heated plate, waves, a spreading wave packet, two states beating in a box, two-source interference, space curved by a mass, a gravity well and a light cone.

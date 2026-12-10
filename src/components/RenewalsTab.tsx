@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { takeIntent } from '../utils/todayIntent';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   CreditCard,
@@ -258,6 +259,7 @@ export function RenewalsTab() {
   const [editingRenewal, setEditingRenewal] = useState<Renewal | null>(null);
   const [selectedRenewal, setSelectedRenewal] = useState<Renewal | null>(null);
   const [renewingRenewal, setRenewingRenewal] = useState<Renewal | null>(null);
+  const [renewIntent, setRenewIntent] = useState(() => takeIntent('renew')); // the + on a document in the Today screen
   const [historyRenewal, setHistoryRenewal] = useState<Renewal | null>(null);
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string; fileName?: string } | null>(null);
   const [renewalToDelete, setRenewalToDelete] = useState<Renewal | null>(null);
@@ -291,6 +293,12 @@ export function RenewalsTab() {
 
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    if (!renewIntent) return;
+    const target = renewals.find((r) => r.id === renewIntent.id);
+    if (target) { setRenewingRenewal(target); setRenewIntent(null); }
+  }, [renewals, renewIntent]);
 
   const handleFileRead = (file: File, callback: (base64: string) => void) => {
     const reader = new FileReader();

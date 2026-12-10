@@ -40,6 +40,31 @@ export function isDailyHabit(t: Task): boolean {
   return false;
 }
 
+/** Minutes after midnight at which a task is due: its target time if it has one, else the time of its due date, else the end of the day. */
+export function dueMinutes(t: Task): number {
+  if (t.targetTimeMinutes !== undefined && t.targetTimeMinutes !== null && Number.isFinite(Number(t.targetTimeMinutes))) return Number(t.targetTimeMinutes);
+  if (t.targetTime) {
+    const str = String(t.targetTime).trim();
+    const pm = /pm/i.test(str);
+    const am = /am/i.test(str);
+    const parts = str.replace(/(am|pm)/i, '').trim().split(':');
+    if (parts.length >= 2) {
+      let h = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10);
+      if (!isNaN(h) && !isNaN(m)) {
+        if (pm && h < 12) h += 12;
+        if (am && h === 12) h = 0;
+        return h * 60 + m;
+      }
+    }
+  }
+  const d = toDate(t.dueDate);
+  return d ? d.getHours() * 60 + d.getMinutes() : 23 * 60 + 59;
+}
+
+/** A habit that is counted (glasses, minutes) rather than just ticked. */
+export const isMeasurable = (t: Task): boolean => t.trackingType === 'batch log' || t.trackingType === 'time log';
+
 const prio = (t: Task) => Number(t.priority ?? TaskPriority.MEDIUM) || 0;
 
 export interface HabitStatus {
@@ -96,7 +121,8 @@ export function summarizeToday(tasks: Task[], now: Date = new Date()): TodaySumm
     prio(b) - prio(a) || (toDate(a.dueDate)?.getTime() ?? 0) - (toDate(b.dueDate)?.getTime() ?? 0);
   overdue.sort(byUrgency);
   dueToday.sort(byUrgency);
-  habits.sort((a, b) => Number(a.done) - Number(b.done) || prio(b.task) - prio(a.task));
+  // Habits go in the order of the day: earliest due time first (ties: higher priority, then name).
+  habits.sort((a, b) => dueMinutes(a.task) - dueMinutes(b.task) || prio(b.task) - prio(a.task) || String(a.task.title).localeCompare(String(b.task.title)));
 
   return {
     overdue,
@@ -190,43 +216,31 @@ export function greeting(now: Date = new Date()): string {
 
 /** Approximate heights (px) used to fit the Today screen without scrolling. */
 export const TODAY_H = {
-  gap: 12,
-  greeting: 104,
-  quickAdd: 58,
-  money: 92,
-  sectionChrome: 60, // card padding + title row (the "+N more" chip sits in the title row)
+  gap: 8,
+  greeting: 84,
+  quickAdd: 54,
+  money: 78,
+  mini: 84, // life-areas pie + vehicle
+  chipsCard: 84, // documents and habits are each one scrolling row of chips
+  sectionChrome: 48, // card padding + title row
   todoRow: 46,
-  docRow: 44,
-  habitRow: 44, // habits are one horizontally-scrolling row when collapsed
-  emptyTodo: 40,
+  emptyTodo: 36,
 };
 
-export interface TodayFit { docsRows: number; todoRows: number }
+export interface TodayFit { todoRows: number }
 
 /**
- * How many rows of "documents to renew" and "to do" fit in `available` px.
- * Order on screen: greeting, quick add, money/food, documents, habits, to do.
- * Every section that exists keeps at least one row; documents aim for 2 rows, to do gets the rest.
+ * How many "to do" rows fit in `available` px. Order on screen: greeting, quick add, money/food, areas + vehicle,
+ * documents, habits, to do. Everything else is a fixed-height block, so "to do" gets the rest (at least one row).
  */
-export function planTodayRows(available: number, c: { docs: number; habits: number; todo: number; showMoney: boolean; showQuickAdd: boolean }): TodayFit {
+export function planTodayRows(available: number, c: { docs: number; habits: number; todo: number; showMoney: boolean; showQuickAdd: boolean; showMini: boolean }): TodayFit {
   const H = TODAY_H;
-  let used = H.greeting + (c.showQuickAdd ? H.gap + H.quickAdd : 0) + (c.showMoney ? H.gap + H.money : 0);
-  const hasDocs = c.docs > 0;
-  const hasHabits = c.habits > 0;
-  used += hasDocs ? H.gap + H.sectionChrome + H.docRow : 0;
-  used += hasHabits ? H.gap + H.sectionChrome + H.habitRow : 0;
+  let used = H.greeting + (c.showQuickAdd ? H.gap + H.quickAdd : 0) + (c.showMoney ? H.gap + H.money : 0) + (c.showMini ? H.gap + H.mini : 0);
+  if (c.docs > 0) used += H.gap + H.chipsCard;
+  if (c.habits > 0) used += H.gap + H.chipsCard;
   used += H.gap + H.sectionChrome + (c.todo > 0 ? H.todoRow : H.emptyTodo);
   let rem = available - used;
-
-  let docsRows = hasDocs ? 1 : 0;
   let todoRows = c.todo > 0 ? 1 : 0;
-
-  const grow = (cur: number, max: number, rowH: number, target: number) => {
-    while (cur < Math.min(max, target) && rem >= rowH) { cur += 1; rem -= rowH; }
-    return cur;
-  };
-  if (hasDocs) docsRows = grow(docsRows, c.docs, H.docRow, 2);
-  todoRows = grow(todoRows, c.todo, H.todoRow, Infinity);
-  if (hasDocs) docsRows = grow(docsRows, c.docs, H.docRow, Infinity);
-  return { docsRows, todoRows };
+  while (todoRows < c.todo && rem >= H.todoRow) { todoRows += 1; rem -= H.todoRow; }
+  return { todoRows };
 }

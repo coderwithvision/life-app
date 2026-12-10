@@ -1,7 +1,7 @@
 // Quick self-check of the app's pure logic (no phone, no browser, no internet):  npm test
 import { purgeExpiredArchiveMedia, renewalCycleDays, isArchiveExpired, RETENTION_MULTIPLIER } from '../src/utils/archiveRetention';
 import { parseCategoryImport } from '../src/utils/categoryImport';
-import { planTodayRows, summarizeToday, computeStreak, expiringSoon, spendToday, mealsToday, isDailyHabit, dayKey } from '../src/utils/todayLogic';
+import { dueMinutes, isMeasurable, planTodayRows, summarizeToday, computeStreak, expiringSoon, spendToday, mealsToday, isDailyHabit, dayKey } from '../src/utils/todayLogic';
 import { planReminders, stableId, MAX_SCHEDULED } from '../src/utils/reminderPlan';
 import { expiryRing } from '../src/utils/renewalRing';
 import { recentDistinctMeals, popularMeals, copyMealForNow } from '../src/utils/mealLogic';
@@ -88,15 +88,19 @@ const eq = (name: string, a: unknown, b: unknown) => {
     task({ id: 'deleted', dueDate: d(-1), deleted: true }),
     task({ id: 'doneToday', status: 'completed', completedAt: d(0, 8) }),
     task({ id: 'doneOld', status: 'completed', completedAt: d(-5) }),
-    daily({ id: 'habitDone', history: { [k(0)]: 1 } }),
-    daily({ id: 'habitTodo', history: { [k(-1)]: 1 } }),
+    daily({ id: 'habitDone', dueDate: d(-9, 7), history: { [k(0)]: 1 } }),
+    daily({ id: 'habitTodo', dueDate: d(-9, 21), history: { [k(-1)]: 1 } }),
+    daily({ id: 'habitNoon', targetTime: '12:30 PM', dueDate: d(-9, 3) }),
+    daily({ id: 'habitMin', targetTimeMinutes: 8 * 60 + 5 }),
   ];
   const s = summarizeToday(tasks, now);
   eq('overdue', s.overdue.map((t) => t.id), ['over']);
   eq('due today sorted by priority', s.dueToday.map((t) => t.id), ['urgentToday', 'today']);
-  eq('habits (todo first)', s.habits.map((h) => [h.task.id, h.done]), [['habitTodo', false], ['habitDone', true]]);
+  eq('habits in order of due time (done or not)', s.habits.map((h) => [h.task.id, h.done]), [['habitDone', true], ['habitMin', false], ['habitNoon', false], ['habitTodo', false]]);
+  eq('due minutes: target minutes, 12h text, date time, none', [dueMinutes(task({ targetTimeMinutes: 65 })), dueMinutes(task({ targetTime: '1:05 PM' })), dueMinutes(task({ dueDate: d(0, 6) })), dueMinutes(task({}))], [65, 785, 360, 1439]);
+  eq('measurable habits', [isMeasurable(task({ trackingType: 'batch log' })), isMeasurable(task({ trackingType: 'time log' })), isMeasurable(task({ trackingType: 'tick' })), isMeasurable(task({}))], [true, true, false, false]);
   eq('done today = 1 completed + 1 habit', s.doneToday, 2);
-  eq('remaining', s.remaining, 4);
+  eq('remaining', s.remaining, 6);
 
   eq('streak 3 days ending today', computeStreak([task({ status: 'completed', completedAt: d(0) }), task({ status: 'completed', completedAt: d(-1) }), task({ status: 'completed', completedAt: d(-2) }), task({ status: 'completed', completedAt: d(-4) })], now), 3);
   eq('streak survives an empty today', computeStreak([task({ status: 'completed', completedAt: d(-1) }), task({ status: 'completed', completedAt: d(-2) })], now), 2);
@@ -282,14 +286,14 @@ async function aiTests() {
   eq('popular uses latest entry', p[0].meal.id, '6');
   eq('popular limit', popularMeals(list, 2).length, 2);
 
-  const base = { docs: 5, habits: 8, todo: 30, showMoney: true, showQuickAdd: true };
+  const base = { docs: 5, habits: 8, todo: 30, showMoney: true, showQuickAdd: true, showMini: true };
   const small = planTodayRows(430, base), big = planTodayRows(800, base), huge = planTodayRows(2500, base);
-  eq('small screen keeps 1 row each', [small.docsRows, small.todoRows], [1, 1]);
-  eq('bigger screen shows more todo', big.todoRows > small.todoRows && big.docsRows === 2, true);
-  eq('huge shows everything', [huge.docsRows, huge.todoRows], [5, 30]);
-  eq('no docs -> 0 doc rows', planTodayRows(700, { ...base, docs: 0 }).docsRows, 0);
+  eq('small screen keeps 1 to-do row', small.todoRows, 1);
+  eq('bigger screen shows more to do', big.todoRows > small.todoRows, true);
+  eq('huge shows everything', huge.todoRows, 30);
   eq('empty todo -> 0 todo rows', planTodayRows(700, { ...base, todo: 0 }).todoRows, 0);
   eq('few tasks never exceed count', planTodayRows(2000, { ...base, todo: 3 }).todoRows, 3);
+  eq('more sections leave fewer to-do rows', planTodayRows(700, base).todoRows < planTodayRows(700, { ...base, docs: 0, habits: 0, showMini: false }).todoRows, true);
 }
 
 // ---- goal / project momentum ----

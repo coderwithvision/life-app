@@ -865,6 +865,23 @@ const calculateTaskFrequency = (task: Task, allTasks: Task[]): string | null => 
   return `${avgDaysBetween}d`;
 };
 
+/** Life areas for the small pie on the Today screen: what was logged today, or over the last 7 days while today is still empty. */
+const todayAreaData = (tasks: Task[], tags: Tag[]) => {
+  const run = (start: Date, end: Date) => tags
+    .map(tag => ({
+      name: tag.name,
+      icon: tag.icon,
+      color: tag.color,
+      value: tasks.filter(t => t.tags.includes(tag.name)).reduce((acc, t) => acc + getTaskStats(t, start, end).actualHits / (t.tags.length || 1), 0),
+    }))
+    .filter(d => d.value > 0)
+    .sort((a, b) => b.value - a.value);
+  const now = new Date();
+  const today = run(startOfDay(now), endOfDay(now));
+  if (today.length > 0) return { label: 'Today', data: today };
+  return { label: 'Last 7 days', data: run(startOfDay(subDays(now, 6)), endOfDay(now)) };
+};
+
 type Tab = 'today' | 'more' | 'tasks' | 'routines' | 'credit' | 'expenses' | 'analytics' | 'lists' | 'vault' | 'renewals' | 'calories' | 'vehicle' | 'inventory' | 'battery' | 'mindmap' | 'mathlab';
 
 // Bottom-bar groups: each group holds related modules, shown as chips under the header.
@@ -1587,6 +1604,9 @@ export default function App() {
               onOpenTab={goTab}
               onAddTask={() => setShowTaskForm(true)}
               onEditTask={setEditingTask}
+              onAddExpense={() => setShowTxForm(true)}
+              areas={todayAreaData(tasks.filter(t => !t.deleted), tags)}
+              renderIcon={(name, color, size) => <DynamicIcon name={name} size={size} color={color} />}
             />
           )}
           {activeTab === 'more' && (
@@ -2829,12 +2849,12 @@ const PendingTaskItem = React.memo(({
             }
           }}
           layout={isReordering ? false : true}
-          className={`group px-3 py-1.5 flex ${subTab === 'count' ? 'flex-row items-stretch justify-between gap-3' : 'flex-col items-start justify-center gap-y-0.5'} relative z-10 cursor-pointer select-none border-l-[3px] w-full min-h-[34px] ${
+          className={`group px-3 py-1.5 flex flex-col items-start justify-center gap-y-0.5 relative z-10 cursor-pointer select-none border-l-[3px] w-full min-h-[34px] ${
             task.priority === TaskPriority.URGENT ? 'border-l-rose-500' : 'border-l-transparent'
           } bg-transparent ${pastel.hoverBg} transition-colors`}
           onClick={() => onEditTask(task)}
         >
-          <div className={`${subTab === 'count' ? 'flex flex-col flex-1 min-w-0 justify-center' : 'w-full flex flex-col items-start justify-center gap-y-0.5'}`}>
+          <div className="w-full flex flex-col items-start justify-center gap-y-0.5">
             <div className="flex items-center justify-between gap-2.5 w-full min-w-0 font-medium">
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 <button
@@ -2978,7 +2998,7 @@ const PendingTaskItem = React.memo(({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 text-[7px] xs:text-[7.5px] md:text-[8px] font-bold text-slate-400 select-none w-full mt-1">
+            <div className={`flex ${subTab === 'count' ? 'flex-nowrap' : 'flex-wrap'} items-center gap-1.5 text-[7px] xs:text-[7.5px] md:text-[8px] font-bold text-slate-400 select-none w-full mt-1`}>
               <button
                 onClick={async (e) => {
                   e.stopPropagation();
@@ -3013,16 +3033,13 @@ const PendingTaskItem = React.memo(({
                   <Trash2 className="w-2.5 h-2.5" strokeWidth={3} />
                 )}
               </button>
-              <div className="flex flex-wrap items-center gap-1 flex-1 min-w-0">
+              <div className={`flex items-center gap-1 flex-1 min-w-0 ${subTab === 'count' ? 'flex-nowrap overflow-x-auto scrollbar-hide' : 'flex-wrap'}`}>
                 {metaItems.map(item => (
                   <div key={item.id} className="shrink-0">{item.node}</div>
                 ))}
               </div>
-            </div>
-          </div>
-
-          {subTab === 'count' && (
-            <div className="flex items-center gap-1 pl-3 border-l border-slate-100 shrink-0 self-center" onClick={(e) => e.stopPropagation()}>
+{subTab === 'count' && (
+            <div className="flex items-center gap-0.5 shrink-0 ml-auto" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 onClick={async (e) => {
@@ -3032,7 +3049,7 @@ const PendingTaskItem = React.memo(({
                   const step = task.trackingType === 'time log' ? 5 : 1;
                   await taskService.updateTaskHistory(task.id, dateKey, Math.max(0, val - step), task);
                 }}
-                className="w-10 h-10 border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 border-dashed text-slate-500 rounded-xl font-bold text-base flex items-center justify-center transition-all active:scale-90 hover:scale-105 active:bg-rose-100 select-none cursor-pointer"
+                className="w-7 h-7 border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 border-dashed text-slate-500 rounded-lg font-bold text-sm flex items-center justify-center transition-all active:scale-90 hover:scale-105 active:bg-rose-100 select-none cursor-pointer"
                 title={task.trackingType === 'time log' ? "Decrease Duration (-5m)" : "Decrease Count"}
               >
                 —
@@ -3043,7 +3060,7 @@ const PendingTaskItem = React.memo(({
                   setIsCalendarOpen(true);
                   setCurrentMonth(new Date());
                 }}
-                className="w-[52px] text-center flex flex-col justify-center select-none bg-slate-50 border border-slate-150 py-1 rounded-lg hover:bg-slate-100 hover:border-slate-350 hover:shadow-xs transition-all cursor-pointer active:scale-95 group/today"
+                className="w-[40px] text-center flex flex-col justify-center select-none bg-slate-50 border border-slate-150 py-1 rounded-lg hover:bg-slate-100 hover:border-slate-350 hover:shadow-xs transition-all cursor-pointer active:scale-95 group/today"
                 title="Click to view/edit monthly log history"
               >
                 <span className="text-[7.5px] font-black text-slate-400 group-hover/today:text-slate-600 uppercase tracking-wider block leading-none mb-0.5">Today</span>
@@ -3066,13 +3083,16 @@ const PendingTaskItem = React.memo(({
                   const step = task.trackingType === 'time log' ? 5 : 1;
                   await taskService.updateTaskHistory(task.id, dateKey, val + step, task);
                 }}
-                className="w-10 h-10 border border-slate-200 bg-white hover:bg-emerald-50 hover:text-emerald-600 border-dashed text-slate-500 rounded-xl font-bold text-base flex items-center justify-center transition-all active:scale-90 hover:scale-105 active:bg-emerald-100 select-none cursor-pointer"
+                className="w-7 h-7 border border-slate-200 bg-white hover:bg-emerald-50 hover:text-emerald-600 border-dashed text-slate-500 rounded-lg font-bold text-sm flex items-center justify-center transition-all active:scale-90 hover:scale-105 active:bg-emerald-100 select-none cursor-pointer"
                 title={task.trackingType === 'time log' ? "Increase Duration (+5m)" : "Increase Count"}
               >
                 +
               </button>
             </div>
           )}
+            </div>
+          </div>
+
         </motion.div>
       </div>
 

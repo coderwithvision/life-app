@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Settings2, Trash2, Undo2, X,
@@ -860,6 +861,7 @@ export default function MindMapView() {
   const uid = auth.currentUser?.uid;
   const [maps, setMaps] = useState<MapDoc[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  useBackLayer(openId !== null, () => setOpenId(null));
   const [naming, setNaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newCorners, setNewCorners] = useState<MM.Corners>({});

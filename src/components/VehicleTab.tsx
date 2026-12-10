@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { useCurrencySymbol } from '../lib/currency';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -155,6 +156,10 @@ export function VehicleTab() {
   >(null);
   const [showBatchRefuelModal, setShowBatchRefuelModal] = useState(false);
   const [showMigrate, setShowMigrate] = useState(false);
+  useBackLayer(activeLogModal !== null, () => setActiveLogModal(null));
+  useBackLayer(showBatchRefuelModal, () => setShowBatchRefuelModal(false));
+  useBackLayer(showMigrate, () => setShowMigrate(false));
+  useBackLayer(showRegisterModal, () => { setShowRegisterModal(false); setEditingVehicle(null); });
 
   useBodyScrollLock(showRegisterModal || Boolean(activeLogModal) || Boolean(vehicleToDelete) || Boolean(subLogToDelete) || showBatchRefuelModal || showMigrate);
 

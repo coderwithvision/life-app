@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Zap, 
@@ -47,6 +48,9 @@ export function BatteryTab() {
   );
   const [selectedDevice, setSelectedDevice] = useState<BatteryDevice | null>(null);
   const [editingDevice, setEditingDevice] = useState<BatteryDevice | null>(null);
+  useBackLayer(showDeviceModal, () => { setShowDeviceModal(false); setEditingDevice(null); });
+  useBackLayer(showReplaceModal, () => setShowReplaceModal(false));
+  useBackLayer(!!showHistoryModalDevice, () => setShowHistoryModalDevice(null));
 
   // Device form states
   const [deviceName, setDeviceName] = useState('');

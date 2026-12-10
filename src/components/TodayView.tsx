@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { AlertCircle, Check, ChevronDown, ChevronUp, CreditCard, Flame, Fuel, Gauge, MapPin, Plus, Utensils, Wallet } from 'lucide-react';
 import { taskService } from '../services/dataService';
 import { renewalsService } from '../services/renewalsService';
@@ -156,6 +157,7 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
   const showVehicle = features.includes('vehicle');
   const { vehicles, current: vehicle, setVehicleId } = useVehicles(userId, showVehicle);
   const [vehicleSheet, setVehicleSheet] = useState<VehicleEntryKind | null>(null);
+  useBackLayer(vehicleSheet !== null, () => setVehicleSheet(null));
   const showAreas = features.includes('tasks') && areas.data.length > 0;
   const showMini = showAreas || showVehicle;
 
@@ -265,6 +267,7 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
   };
 
   const openRenew = (id: string) => { setIntent({ kind: 'renew', id }); onOpenTab('renewals'); };
+  const openAddDocument = () => { setIntent({ kind: 'add-renewal' }); onOpenTab('renewals'); };
   const openAddMeal = () => { setIntent({ kind: 'add-meal' }); onOpenTab('calories'); };
   const clock = (t: Task) => {
     const m = dueMinutes(t);
@@ -391,7 +394,12 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
       {showDocs && (
         <Card>
           <SectionTitle
-            action={<button onClick={() => onOpenTab('renewals')} className="text-[12px] font-bold text-sky-600 px-1">Open</button>}
+            action={
+              <div className="flex items-center gap-1.5">
+                <button onClick={openAddDocument} className="flex items-center gap-0.5 text-[12px] font-bold text-sky-600 px-1"><Plus className="w-4 h-4" strokeWidth={3} /> Add</button>
+                <button onClick={() => onOpenTab('renewals')} className="text-[12px] font-bold text-sky-600 px-1">Open</button>
+              </div>
+            }
           >
             Documents to renew <span className="font-semibold text-slate-400">{expiring.length}</span>
           </SectionTitle>
@@ -399,10 +407,10 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
             {expiring.map(({ item, daysLeft }) => {
               const tone = daysLeft < 0 ? 'text-rose-600 bg-rose-50' : daysLeft <= 7 ? 'text-orange-600 bg-orange-50' : 'text-amber-600 bg-amber-50';
               return (
-                <div key={item.id} className="shrink-0 flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-full border border-slate-200 bg-white max-w-[15rem]">
-                  <button onClick={() => onOpenTab('renewals')} className="flex items-center gap-1.5 min-w-0">
+                <div key={item.id} className="shrink-0 flex items-center gap-1.5 pl-2 pr-1 py-1 rounded-full border border-slate-200 bg-white">
+                  <button onClick={() => onOpenTab('renewals')} className="flex items-center gap-1.5">
                     {daysLeft < 0 ? <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" /> : <CreditCard className="w-4 h-4 text-slate-400 shrink-0" />}
-                    <span className="text-[13px] font-semibold text-slate-800 truncate max-w-[7rem]">{item.title}</span>
+                    <span className="text-[13px] font-semibold text-slate-800 whitespace-nowrap">{item.title}</span>
                     <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${tone}`}>
                       {daysLeft < 0 ? `${-daysLeft}d ago` : daysLeft === 0 ? 'Today' : `${daysLeft}d`}
                     </span>
@@ -423,7 +431,7 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
         <Card>
           <SectionTitle
             action={
-              summary.habits.length > 3 ? (
+              summary.habits.length > 3 || summary.habits.some((h) => h.done) ? (
                 <button onClick={() => toggle('habits')} className="text-[12px] font-bold text-sky-600 px-1 flex items-center gap-0.5">
                   {expanded.habits ? <>Less <ChevronUp className="w-4 h-4" /></> : <>All {summary.habits.length} <ChevronDown className="w-4 h-4" /></>}
                 </button>
@@ -435,8 +443,11 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
               {summary.habits.filter((h) => h.done).length}/{summary.habits.length}
             </span>
           </SectionTitle>
+          {!expanded.habits && summary.habits.every((h) => h.done) && (
+            <p className="text-[13px] font-semibold text-emerald-600 py-1.5">All habits done for today 🎉</p>
+          )}
           <div className={expanded.habits ? 'flex flex-wrap gap-2' : 'flex gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1'}>
-            {summary.habits.map(({ task, done, value }) => {
+            {(expanded.habits ? summary.habits : summary.habits.filter((h) => !h.done)).map(({ task, done, value }) => {
               const measurable = isMeasurable(task);
               const time = clock(task);
               const shown = task.trackingType === 'time log' ? `${value}m` : String(value);

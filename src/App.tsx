@@ -67,6 +67,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import TodayView from './components/TodayView';
+import { useBackLayer } from './utils/backNav';
 import QuickAddBar from './components/QuickAddBar';
 import ReminderSync from './components/ReminderSync';
 import GoalsHub from './components/GoalsHub';
@@ -1043,6 +1044,22 @@ export default function App() {
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
 
+  // Phone back button: close whatever is open on top, then go back to Today, then leave the app.
+  useBackLayer(showTaskForm, () => setShowTaskForm(false));
+  useBackLayer(showTxForm || !!editingTx, () => { setShowTxForm(false); setEditingTx(null); });
+  useBackLayer(showSettings, () => setShowSettings(false));
+  useBackLayer(showListForm, () => setShowListForm(false));
+  useBackLayer(showRoutineModal || !!editingRoutine, () => { setShowRoutineModal(false); setEditingRoutine(null); });
+  useBackLayer(showImporter, () => setShowImporter(false));
+  useBackLayer(showTabularEditor, () => setShowTabularEditor(false));
+  useBackLayer(!!editingTask, () => setEditingTask(null));
+  useBackLayer(!!editingGoal, () => setEditingGoal(null));
+  useBackLayer(!!editingProject, () => setEditingProject(null));
+  useBackLayer(showDeleteAccount, () => setShowDeleteAccount(false));
+  useBackLayer(showSearch, () => { setShowSearch(false); setSearchQuery(''); });
+  useBackLayer(showThreeDotMenu, () => setShowThreeDotMenu(false));
+  useBackLayer(activeTab !== 'today', () => setActiveTab('today'), true);
+
   useEffect(() => {
     const handleAuthError = (e: any) => {
       console.error('Session error detected:', e.detail);
@@ -1950,6 +1967,7 @@ const AnalyticsView = React.memo(function AnalyticsView({ tasks, transactions, t
     return () => window.removeEventListener('resize', handleResize);
   }, []);
   const [drillDown, setDrillDown] = useState<{ type: 'goal' | 'project' | 'routine' | 'tag', id: string } | null>(null);
+  useBackLayer(drillDown !== null, () => setDrillDown(null));
   const [drillSortBy, setDrillSortBy] = useState<'priority-date' | 'date-only' | 'importance' | 'alphabetical' | 'custom-user' | 'time-only' | 'duration' | 'completion-index' | 'frequency' | null>(null);
   const [drillSubTab, setDrillSubTab] = useState<TaskSubTab>('all');
   

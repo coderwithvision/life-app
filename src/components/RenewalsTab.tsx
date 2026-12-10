@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { takeIntent } from '../utils/todayIntent';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -255,7 +256,7 @@ export function RenewalsTab() {
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [showFormModal, setShowFormModal] = useState(false);
+  const [showFormModal, setShowFormModal] = useState(() => takeIntent('add-renewal') !== null); // the Add button on the Today screen
   const [editingRenewal, setEditingRenewal] = useState<Renewal | null>(null);
   const [selectedRenewal, setSelectedRenewal] = useState<Renewal | null>(null);
   const [renewingRenewal, setRenewingRenewal] = useState<Renewal | null>(null);
@@ -264,6 +265,13 @@ export function RenewalsTab() {
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string; fileName?: string } | null>(null);
   const [renewalToDelete, setRenewalToDelete] = useState<Renewal | null>(null);
   const [historyRecordToDelete, setHistoryRecordToDelete] = useState<{ renewal: Renewal; recordId: string } | null>(null);
+  useBackLayer(showFormModal, () => { setShowFormModal(false); setEditingRenewal(null); });
+  useBackLayer(!!selectedRenewal, () => setSelectedRenewal(null));
+  useBackLayer(!!renewingRenewal, () => setRenewingRenewal(null));
+  useBackLayer(!!historyRenewal, () => setHistoryRenewal(null));
+  useBackLayer(!!previewImage, () => setPreviewImage(null));
+  useBackLayer(!!renewalToDelete, () => setRenewalToDelete(null));
+  useBackLayer(!!historyRecordToDelete, () => setHistoryRecordToDelete(null));
   const [scanErrorMsg, setScanErrorMsg] = useState<string | null>(null);
 
   useBodyScrollLock(

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { AnimatePresence, motion, Reorder } from 'motion/react';
-import { Check, Copy, Shuffle, GripVertical, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Shuffle, GripVertical, Plus, Search, Trash2, X } from 'lucide-react';
 import { listService } from '../services/dataService';
 import { tap, success } from '../utils/haptics';
 import { listAsText, listEmoji } from '../utils/listEmoji';
@@ -168,8 +169,9 @@ function ListDetail({ list, onClose }: { list: UserList; onClose: () => void }) 
   const shown = q ? items.filter((i) => i.content.toLowerCase().includes(q)) : items;
 
   return (
-    <div className="bg-white rounded-2xl overflow-hidden">
-      <div className={`bg-gradient-to-r ${accent.grad} text-white p-3.5 flex items-center gap-3`}>
+    <div className="bg-white rounded-2xl overflow-clip">
+      <div className={`sticky top-0 z-10 bg-gradient-to-r ${accent.grad} text-white p-3.5 flex items-center gap-3`}>
+        <button onClick={onClose} aria-label="Back to lists" className="p-2 -ml-1 rounded-xl bg-white/25 active:scale-95 shrink-0"><ArrowLeft className="w-5 h-5" /></button>
         <span className="w-11 h-11 rounded-xl bg-white/25 flex items-center justify-center text-[24px] shrink-0">{listEmoji(title)}</span>
         <div className="flex-1 min-w-0">
           <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={saveTitle} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
@@ -247,6 +249,7 @@ function ListDetail({ list, onClose }: { list: UserList; onClose: () => void }) 
 export default function ListsPage({ lists, onAdd }: { lists: UserList[]; onAdd: () => void }) {
   const [query, setQuery] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
+  useBackLayer(detailId !== null, () => setDetailId(null));
   const totalEntries = useMemo(() => lists.reduce((n, l) => n + (l.items?.length || 0), 0), [lists]);
   const q = query.trim().toLowerCase();
   const visible = q ? lists.filter((l) => l.title.toLowerCase().includes(q) || (l.items || []).some((i) => i.content.toLowerCase().includes(q))) : lists;

@@ -26,6 +26,11 @@ import { format, isSameDay, startOfDay, endOfDay, endOfMonth } from 'date-fns';
 import { Routine, Task, Tag, TaskType } from '../types';
 import { taskService } from '../services/dataService';
 import { success, tap } from '../utils/haptics';
+import { dayKey, isDailyHabit } from '../utils/todayLogic';
+
+/** Done today? A daily habit counts through its history (the same record Today and Tasks > Daily use); anything else through its status. */
+const doneToday = (t: Task, now = new Date()): boolean =>
+  t.status === 'completed' || (isDailyHabit(t) && Number(t.history?.[dayKey(now)] || 0) > 0);
 
 const ROUTINE_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#0ea5e9', '#8b5cf6'];
 
@@ -259,9 +264,11 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
 
   // OPTIMISTIC LOCAL STATE TOGGLE (0ms response time for instant mobile UI feel!)
   const handleToggleTaskComplete = useCallback(async (task: Task) => {
-    const isCompleted = task.status === 'completed';
-    const nextStatus = isCompleted ? 'pending' : 'completed';
     const now = new Date();
+    const habit = isDailyHabit(task) && task.status !== 'completed';
+    const isCompleted = doneToday(task, now);
+    const nextStatus = isCompleted ? 'pending' : 'completed';
+    const key = dayKey(now);
 
     // 1. Instantly update local state without waiting for Firestore network roundtrip!
     setOrderedTasksMap(prev => {
@@ -269,15 +276,20 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
       const currentList = prev[routineId] || routineTodayTasksMap[routineId] || [];
       return {
         ...prev,
-        [routineId]: currentList.map(t => 
-          t.id === task.id ? { ...t, status: nextStatus, completedAt: isCompleted ? null : now } : t
+        [routineId]: currentList.map(t =>
+          t.id !== task.id ? t
+            : habit ? { ...t, history: { ...(t.history || {}), [key]: isCompleted ? 0 : 1 } }
+            : { ...t, status: nextStatus, completedAt: isCompleted ? null : now }
         )
       };
     });
 
     // 2. Perform Firestore write in the background
     try {
-      if (isCompleted) {
+      if (habit) {
+        // A daily habit is ticked in its day-by-day history, so Today, Tasks > Daily and this page all agree.
+        await taskService.updateTaskHistory(task.id, key, isCompleted ? 0 : 1, task);
+      } else if (isCompleted) {
         await taskService.updateTask(task.id, {
           status: 'pending',
           completedAt: null
@@ -427,17 +439,18 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
   const tasksOf = (routine: Routine): Task[] => {
     // Manual order (after a move or optimistic tick) wins; otherwise earliest first.
-    return orderedTasksMap[routine.id] ? [...orderedTasksMap[routine.id]] : [...(routineTodayTasksMap[routine.id] || [])];
+    // Keep the manual order, but always show the newest data of each task (ticks made on other screens).
+    return orderedTasksMap[routine.id] ? orderedTasksMap[routine.id].map(t => tasks.find(x => x.id === t.id) || t) : [...(routineTodayTasksMap[routine.id] || [])];
   };
   const stats = activeTodayRoutines.map((r, i) => {
     const list = tasksOf(r);
-    const done = list.filter(t => t.status === 'completed').length;
+    const done = list.filter(t => doneToday(t)).length;
     return { routine: r, list, done, total: list.length, color: ROUTINE_COLORS[i % ROUTINE_COLORS.length] };
   });
   const totalAll = stats.reduce((a, x) => a + x.total, 0);
   const doneAll = stats.reduce((a, x) => a + x.done, 0);
   const pendingAll = stats
-    .flatMap(x => x.list.filter(t => t.status !== 'completed').map(t => ({ t, x })))
+    .flatMap(x => x.list.filter(t => !doneToday(t)).map(t => ({ t, x })))
     .sort((p, q) => getTaskTargetMinutes(p.t) - getTaskTargetMinutes(q.t));
   const nextUp = pendingAll.find(p => getTaskTargetMinutes(p.t) >= nowMins - 15) || pendingAll[0] || null;
   const inWindow = stats.find(x => x.routine.startTime && x.routine.endTime &&
@@ -448,7 +461,7 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   const ringSize = 64, ringR = 27, ringC = 2 * Math.PI * ringR;
   const allPct = totalAll === 0 ? 0 : doneAll / totalAll;
 
-  const complete = (task: Task) => { if (task.status !== 'completed') success(); else tap(); handleToggleTaskComplete(task); };
+  const complete = (task: Task) => { if (!doneToday(task)) success(); else tap(); handleToggleTaskComplete(task); };
 
   return (
     <div className="w-full max-w-2xl mx-auto space-y-3 pb-4">
@@ -557,7 +570,7 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
               <ol className="relative mt-3 ml-1">
                 <span className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-slate-100" />
                 {selected.list.map((task, i) => {
-                  const done = task.status === 'completed';
+                  const done = doneToday(task);
                   const at = getTaskTargetMinutes(task);
                   const late = !done && task.targetTime && at < nowMins - 15;
                   return (

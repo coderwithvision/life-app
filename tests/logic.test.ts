@@ -14,6 +14,7 @@ import { TASKS } from '../worker/src/tasks';
 import * as MM from '../src/utils/mindMap';
 import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
+import { addLayer, layerCount } from '../src/utils/backStack';
 import { bootPlan, buildOf, downloadUrls, planUpdate } from '../src/utils/liveUpdatePlan';
 import { ALL_SET_CHIPS, PALETTE_2D, PALETTE_3D } from '../src/utils/mathPalette';
 import { buildPlan, parseSheetDate, parseSheetNumber, matchVehicleId } from '../src/utils/sheetMigration';
@@ -914,8 +915,48 @@ async function workerTests() {
   eq('per-user rate limit', results, [200, 200, 200, 429, 429]);
 }
 
+
+// ---------- phone back button layers (fake history) ----------
+async function backTests() {
+  const g: any = globalThis;
+  const listeners: Record<string, Function[]> = {};
+  const stack = ['base'];
+  let at = 0;
+  const fire = () => (listeners.popstate || []).forEach((f) => f({}));
+  g.window = {
+    addEventListener: (n: string, f: Function) => { (listeners[n] = listeners[n] || []).push(f); },
+    history: {
+      pushState: (_s: any, _t: string) => { stack.splice(at + 1); stack.push('x'); at = stack.length - 1; },
+      go: (n: number) => { at = Math.max(0, at + n); setTimeout(fire, 0); },
+    },
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 15));
+  const phoneBack = async () => { if (at > 0) { at -= 1; fire(); } await tick(); };
+  const closed: string[] = [];
+  const a = addLayer(() => closed.push('A'));
+  const b = addLayer(() => closed.push('B'));
+  await tick();
+  eq('two layers add two history entries', [layerCount(), at], [2, 2]);
+  await phoneBack();
+  eq('back closes the top layer first', [closed, layerCount(), at], [['B'], 1, 1]);
+  b(); await tick();
+  eq('removing an already closed layer changes nothing', [layerCount(), at], [1, 1]);
+  a(); await tick(); // closed from the screen itself: the extra history entry is taken away again
+  eq('closing on screen removes its history entry', [layerCount(), at], [0, 0]);
+  const c = addLayer(() => closed.push('C'));
+  c(); const d = addLayer(() => closed.push('D')); await tick();
+  eq('a layer replaced in the same moment keeps one entry', [layerCount(), at], [1, 1]);
+  const base = addLayer(() => closed.push('TAB'), true); await tick();
+  await phoneBack();
+  eq('a base layer (tab) stays underneath', closed.slice(-1), ['D']);
+  await phoneBack();
+  eq('then back goes to Today', [closed.slice(-1), layerCount(), at], [['TAB'], 0, 0]);
+  d(); base();
+}
+
 aiTests()
   .then(workerTests)
+  .then(backTests)
   .catch((e) => { failed++; console.log('FAIL ai tests crashed:', e?.message || e); })
   .finally(() => {
     console.log(failed ? `\n${failed} FAILED, ${passed} passed` : `\nAll ${passed} checks passed`);

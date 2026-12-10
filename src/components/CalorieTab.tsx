@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { takeIntent } from '../utils/todayIntent';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -81,6 +82,7 @@ export function CalorieTab() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddModal, setShowAddModal] = useState(() => takeIntent('add-meal') !== null); // the + on the Today screen opens the form straight away
   const [editingMeal, setEditingMeal] = useState<Meal | null>(null);
+  useBackLayer(showAddModal, () => { setShowAddModal(false); setEditingMeal(null); });
 
   // Selected date for daily nutrition chart (Defaults to Today)
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());

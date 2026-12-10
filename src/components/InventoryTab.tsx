@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useBackLayer } from '../utils/backNav';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Package, 
@@ -76,6 +77,8 @@ export function InventoryTab() {
   useBodyScrollLock(showItemModal || showUserModal || Boolean(itemToDelete) || Boolean(userToDelete));
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [editingUser, setEditingUser] = useState<InventoryUser | null>(null);
+  useBackLayer(showItemModal, () => { setShowItemModal(false); setEditingItem(null); });
+  useBackLayer(showUserModal, () => { setShowUserModal(false); setEditingUser(null); });
   const [isScanning, setIsScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState('');
 

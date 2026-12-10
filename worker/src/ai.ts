@@ -58,7 +58,7 @@ const rawOf = (out: any) => {
 };
 
 async function runOne(env: Env, model: string, content: any, schema: any) {
-  const base: any = { messages: [{ role: 'user', content }], max_tokens: 1500, temperature: 0.1 };
+  const base: any = { messages: [{ role: 'user', content }], max_tokens: 3000, temperature: 0.1 };
   try {
     return await env.AI.run(model, schema ? { ...base, response_format: { type: 'json_schema', json_schema: schema } } : base);
   } catch (e: any) {
@@ -83,7 +83,15 @@ async function run(env: Env, models: string[], content: any, schema: any) {
   for (const model of models) {
     if (retired.has(model)) continue;
     try {
-      return await runOne(env, model, content, schema);
+      const out = await runOne(env, model, content, schema);
+      const raw = rawOf(out);
+      if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+        // A model that answers with nothing (e.g. it used all its tokens thinking): ask the next one.
+        retired.add(model); // skip it for now (until the worker restarts)
+        last = new AiConfigError('The AI returned an empty answer. Please try again.');
+        continue;
+      }
+      return out;
     } catch (e: any) {
       if (RETIRED.test(String(e?.message || e))) { retired.add(model); last = e; continue; }
       throw e;

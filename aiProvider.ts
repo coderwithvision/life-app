@@ -16,8 +16,8 @@ export type AiProviderName = 'cloudflare' | 'gemini';
 export const AI_PROVIDER: AiProviderName =
   (process.env.AI_PROVIDER || 'cloudflare').toLowerCase() === 'gemini' ? 'gemini' : 'cloudflare';
 
-const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/meta/llama-3.2-11b-vision-instruct';
-const CF_TEXT_MODEL = process.env.CF_TEXT_MODEL || '@cf/meta/llama-3.1-8b-instruct-fp8';
+const CF_VISION_MODEL = process.env.CF_VISION_MODEL || '@cf/google/gemma-4-26b-a4b-it';
+const CF_TEXT_MODEL = process.env.CF_TEXT_MODEL || '@cf/google/gemma-4-26b-a4b-it';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
 
 /** Errors that are the user's/server-config's fault, not a crash. server.ts shows the message as-is. */

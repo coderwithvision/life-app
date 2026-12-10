@@ -9,8 +9,25 @@ export interface Env {
   CF_TEXT_MODEL?: string;
 }
 
-const DEFAULT_VISION = '@cf/meta/llama-3.2-11b-vision-instruct';
-const DEFAULT_TEXT = '@cf/meta/llama-3.1-8b-instruct-fp8';
+/**
+ * Models are tried in this order. Cloudflare retires models from time to time (llama-3.1-8b-instruct-fp8 was retired on 2026-11-20),
+ * so when one answers "deprecated / not found" the next one is used, and a retired one is not asked again until the worker restarts.
+ * CF_TEXT_MODEL / CF_VISION_MODEL (worker variables) are tried first when set.
+ */
+const TEXT_MODELS = [
+  '@cf/google/gemma-4-26b-a4b-it',
+  '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  '@cf/mistralai/mistral-small-3.1-24b-instruct',
+  '@cf/meta/llama-3.2-3b-instruct',
+];
+const VISION_MODELS = [
+  '@cf/google/gemma-4-26b-a4b-it',
+  '@cf/meta/llama-4-scout-17b-16e-instruct',
+  '@cf/mistralai/mistral-small-3.1-24b-instruct',
+  '@cf/meta/llama-3.2-11b-vision-instruct',
+];
+const RETIRED = /deprecat|no longer (available|supported)|model (was )?not found|unknown model|no such model|\b5028\b|\b5007\b/i;
+const retired = new Set<string>();
 
 type Usage = { promptTokenCount: number; candidatesTokenCount: number; totalTokenCount: number };
 
@@ -34,14 +51,19 @@ async function pdfToText(env: Env, base64: string): Promise<string> {
 }
 
 /** The model's answer: `response` (string or already-parsed object), or the reply itself when it is a string. */
-const rawOf = (out: any) => out?.response ?? (typeof out === 'string' ? out : undefined);
+const rawOf = (out: any) => {
+  const r = out?.response ?? out?.choices?.[0]?.message?.content ?? out?.result?.response; // newer models answer in the OpenAI style
+  if (r !== undefined && r !== null && r !== '') return r;
+  return typeof out === 'string' ? out : undefined;
+};
 
-async function run(env: Env, model: string, content: any, schema: any) {
+async function runOne(env: Env, model: string, content: any, schema: any) {
   const base: any = { messages: [{ role: 'user', content }], max_tokens: 1500, temperature: 0.1 };
   try {
     return await env.AI.run(model, schema ? { ...base, response_format: { type: 'json_schema', json_schema: schema } } : base);
   } catch (e: any) {
     const msg = String(e?.message || e);
+    if (RETIRED.test(msg)) throw new AiConfigError(msg); // a retired model: no point retrying it, run() moves on to the next one
     // Licence and quota problems will not be fixed by a retry. Anything else: some models reject
     // response_format, and the prompt already carries the schema, so try once without it.
     if (schema && !/agree|licen[cs]e|terms|limit|quota|neurons|capacity/i.test(msg)) {
@@ -53,6 +75,23 @@ async function run(env: Env, model: string, content: any, schema: any) {
     }
     throw new AiConfigError(aiErrorMessage(e));
   }
+}
+
+/** Tries the models in order; a retired one is skipped (and remembered), any other error is reported as before. */
+async function run(env: Env, models: string[], content: any, schema: any) {
+  let last: any = null;
+  for (const model of models) {
+    if (retired.has(model)) continue;
+    try {
+      return await runOne(env, model, content, schema);
+    } catch (e: any) {
+      if (RETIRED.test(String(e?.message || e))) { retired.add(model); last = e; continue; }
+      throw e;
+    }
+  }
+  if (last) throw last;
+  retired.clear(); // everything was marked retired (a temporary glitch?): start over next time
+  throw new AiConfigError('No AI model is available right now. Please try again later.');
 }
 
 /** Runs one task and returns { data, usage } where data is the parsed JSON object. */
@@ -79,7 +118,7 @@ export async function generate(env: Env, parts: Part[], schema: any): Promise<{ 
 
   // Text only (nutrition, calories)
   if (images.length === 0) {
-    const out = await run(env, env.CF_TEXT_MODEL || DEFAULT_TEXT, textPrompt, schema);
+    const out = await run(env, env.CF_TEXT_MODEL ? [env.CF_TEXT_MODEL, ...TEXT_MODELS] : TEXT_MODELS, textPrompt, schema);
     addUsage(out?.usage);
     return { data: extractJson(rawOf(out)), usage };
   }
@@ -90,7 +129,7 @@ export async function generate(env: Env, parts: Part[], schema: any): Promise<{ 
     const dataUrl = `data:${img.inlineData!.mimeType};base64,${img.inlineData!.data}`;
     const out = await run(
       env,
-      env.CF_VISION_MODEL || DEFAULT_VISION,
+      env.CF_VISION_MODEL ? [env.CF_VISION_MODEL, ...VISION_MODELS] : VISION_MODELS,
       [
         { type: 'text', text: textPrompt },
         { type: 'image_url', image_url: { url: dataUrl } },

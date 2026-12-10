@@ -144,7 +144,7 @@ async function aiTests() {
   const ai = getAiClient();
 
   let res = await ai.models.generateContent({ contents: 'hello', config: { responseSchema: schema } });
-  eq('text uses text model', calls[0].url.includes('llama-3.1-8b'), true);
+  eq('text uses text model', calls[0].url.includes('gemma-4'), true);
   eq('usage mapped', res.usageMetadata.totalTokenCount, 120);
 
   calls.length = 0;
@@ -841,6 +841,8 @@ async function workerTests() {
     AI: {
       run: async (model: string, input: any) => {
         aiCalls.push({ model, input });
+        if (aiMode === 'retired' && model.includes('gemma-4')) throw new Error('5028: @cf/google/gemma-4-26b-a4b-it was deprecated on 2027-01-01. See the model catalog for alternatives');
+        if (aiMode === 'openai') return { choices: [{ message: { content: '{"calories": 123, "title": "x", "breakdown": "y"}' } }], usage: { prompt_tokens: 1, completion_tokens: 1 } };
         if (aiMode === 'quota') throw new Error('4006: you have used up your daily free allocation of 10,000 neurons');
         if (aiMode === 'badschema' && input.response_format) throw new Error('response_format is not supported');
         return { response: { title: 'Card', category: 'other', expiryDate: '2030-01-31', calories: 420, breakdown: 'ok' }, usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
@@ -868,7 +870,7 @@ async function workerTests() {
 
   let r = await call('/api/estimate-calories', { mealName: 'Dal chawal' });
   eq('calories ok', [r.status, r.json?.success, r.json?.data?.calories, 'usage' in (r.json || {})], [200, true, 420, false]);
-  eq('text model used for text', aiCalls[0].model, '@cf/meta/llama-3.1-8b-instruct-fp8');
+  eq('text model used for text', aiCalls[0].model, '@cf/google/gemma-4-26b-a4b-it');
   eq('schema sent as json_schema', aiCalls[0].input.response_format?.type, 'json_schema');
   eq('prompt carries the meal', String(aiCalls[0].input.messages[0].content).includes('Dal chawal'), true);
 
@@ -879,7 +881,7 @@ async function workerTests() {
   aiCalls.length = 0;
   r = await call('/api/scan-card', { frontImage: 'data:image/jpeg;base64,AAAA', backImage: 'data:image/png;base64,BBBB' });
   eq('scan-card ok with usage', [r.status, r.json?.data?.title, r.json?.usage?.totalTokenCount], [200, 'Card', 30]);
-  eq('one vision call per image', [aiCalls.length, aiCalls[0].model.includes('vision')], [2, true]);
+  eq('one vision call per image', [aiCalls.length, aiCalls[0].model.includes('gemma-4')], [2, true]);
   eq('image passed as data url', aiCalls[0].input.messages[0].content[1].image_url.url, 'data:image/jpeg;base64,AAAA');
 
   r = await call('/api/scan-vehicle-rc', { documentImage: 'data:image/png;base64,AAAA' });
@@ -897,7 +899,7 @@ async function workerTests() {
   env.AI.toMarkdown = async () => [{ data: 'POLICY NUMBER 12345 expires 2027-01-31 ...........' }];
   aiCalls.length = 0;
   r = await call('/api/scan-card', { frontImage: 'data:application/pdf;base64,JVBERi0=' });
-  eq('pdf text goes to the text model', [r.status, aiCalls[0].model.includes('llama-3.1-8b'), String(aiCalls[0].input.messages[0].content).includes('POLICY NUMBER 12345')], [200, true, true]);
+  eq('pdf text goes to the text model', [r.status, aiCalls[0].model.includes('gemma-4'), String(aiCalls[0].input.messages[0].content).includes('POLICY NUMBER 12345')], [200, true, true]);
 
   aiMode = 'badschema';
   aiCalls.length = 0;
@@ -907,6 +909,18 @@ async function workerTests() {
   aiCalls.length = 0;
   r = await call('/api/estimate-calories', { mealName: 'x' });
   eq('quota -> friendly 422, no retry', [r.status, /allowance is used up/.test(r.json?.error || ''), aiCalls.length], [422, true, 1]);
+  aiMode = 'ok';
+
+  aiMode = 'openai';
+  r = await call('/api/estimate-calories', { mealName: 'x' });
+  eq('OpenAI-style answers are understood', [r.status, r.json?.data?.calories], [200, 123]);
+  aiMode = 'retired';
+  aiCalls.length = 0;
+  r = await call('/api/estimate-calories', { mealName: 'x' });
+  eq('a retired model is skipped, the next one answers', [r.status, aiCalls.map((c) => c.model.split('/').pop())], [200, ['gemma-4-26b-a4b-it', 'llama-3.3-70b-instruct-fp8-fast']]);
+  aiCalls.length = 0;
+  r = await call('/api/estimate-calories', { mealName: 'x' });
+  eq('and the retired one is not asked again', aiCalls.map((c) => c.model.split('/').pop()), ['llama-3.3-70b-instruct-fp8-fast']);
   aiMode = 'ok';
 
   env.RATE_LIMIT_PER_MINUTE = '3';

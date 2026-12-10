@@ -17,7 +17,8 @@ export default function UpdateStatus() {
         <span className="font-black text-slate-700 uppercase tracking-wide">Updates</span>
         <button onClick={() => window.dispatchEvent(new Event('life-check-update'))} className="px-2 py-1 bg-slate-900 text-white font-bold">Check now</button>
       </div>
-      <div>Build {info.build} · shell {info.native} · running from {info.from}</div>
+      <div>Build {info.build} · shell {info.native} · running from {info.from} · saved {info.active}</div>
+      <div className="break-words">Last start: {info.note}</div>
       <div className="break-words">{getUpdateStatus()}</div>
     </div>
   );

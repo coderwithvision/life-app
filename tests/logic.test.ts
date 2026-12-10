@@ -14,7 +14,7 @@ import { TASKS } from '../worker/src/tasks';
 import * as MM from '../src/utils/mindMap';
 import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
-import { buildOf, downloadUrls, planUpdate } from '../src/utils/liveUpdatePlan';
+import { bootPlan, buildOf, downloadUrls, planUpdate } from '../src/utils/liveUpdatePlan';
 import { ALL_SET_CHIPS, PALETTE_2D, PALETTE_3D } from '../src/utils/mathPalette';
 import { buildPlan, parseSheetDate, parseSheetNumber, matchVehicleId } from '../src/utils/sheetMigration';
 
@@ -802,6 +802,8 @@ async function aiTests() {
   eq('same or older build does nothing', [planUpdate(feed, 12, 'aaa'), planUpdate(feed, 13, 'aaa')], ['none', 'none']);
   eq('different native shell asks for a fresh install', planUpdate(feed, 10, 'bbb'), 'needs-install');
   eq('a broken feed is ignored', [planUpdate(null, 1, 'a'), planUpdate({}, 1, 'a'), planUpdate({ ...feed, build: NaN }, 1, 'aaa'), planUpdate({ ...feed, url: '' }, 1, 'aaa')], ['none', 'none', 'none', 'none']);
+  eq('start-up: nothing saved or not newer stays', [bootPlan(null, 23, 0), bootPlan('1.0.23', 23, 0), bootPlan('1.0.20', 23, 0)], ['stay', 'stay', 'stay']);
+  eq('start-up: a newer saved version is switched to, until it failed 3 times', [bootPlan('1.0.25', 23, 0), bootPlan('1.0.25', 23, 2), bootPlan('1.0.25', 23, 3)], ['switch', 'switch', 'give-up']);
   eq('already up to date shell wins over install notice', planUpdate({ ...feed, native: 'bbb' }, 12, 'aaa'), 'none');
 }
 

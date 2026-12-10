@@ -21,10 +21,6 @@ const config: CapacitorConfig = {
       skipNativeAuth: true,
       providers: ['google.com', 'apple.com'],
     },
-    // Live updates: the app downloads new web code itself (see LIVE_UPDATES.md). Checks are done in src/services/liveUpdate.ts.
-    CapacitorUpdater: {
-      autoUpdate: false,
-    },
     SystemBars: {
       insetsHandling: 'css',
       // LIGHT = dark status-bar icons for a light app background. Flip to DARK if icons are hard to see.

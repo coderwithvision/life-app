@@ -23,3 +23,12 @@ export function downloadUrls(feed: Pick<Feed, 'url' | 'mirrors'>, base: string):
   const extra = (Array.isArray(feed.mirrors) ? feed.mirrors : []).filter((u) => typeof u === 'string' && /^https:\/\//i.test(u));
   return Array.from(new Set([main, ...extra]));
 }
+
+/**
+ * At every start the APK's own (older) web code runs first. If a newer version was made permanent earlier ("active") and the phone
+ * did not open it by itself, this says what to do: stay (nothing newer), switch to it, or give up (it crashed `maxTries` times in a row).
+ */
+export function bootPlan(active: string | null | undefined, runningBuild: number, tries: number, maxTries = 3): 'stay' | 'switch' | 'give-up' {
+  if (!active || buildOf(active) <= runningBuild) return 'stay';
+  return tries >= maxTries ? 'give-up' : 'switch';
+}

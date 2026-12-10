@@ -1,5 +1,5 @@
 import { isNativeApp } from '../lib/platform';
-import { downloadUrls, planUpdate, type Feed } from '../utils/liveUpdatePlan';
+import { bootPlan, downloadUrls, planUpdate, type Feed } from '../utils/liveUpdatePlan';
 
 /**
  * Live updates: the installed app downloads newer web code (screens, logic) from a GitHub Pages feed, so a change
@@ -28,6 +28,8 @@ const DIR = 'live';
 const K_READY = 'live.ready'; // version that is downloaded and unpacked, waiting for "Restart now"
 const K_TRIAL = 'live.trial'; // version that was just switched to and has not proven itself yet
 const K_ACTIVE = 'live.active'; // version made permanent
+const K_TRIES = 'live.tries'; // how many times in a row the start-up switch to K_ACTIVE was tried without the new version proving itself
+const K_NOTE = 'live.note'; // what happened at the last start (shown in the Updates box)
 const RUN_VERSION = `1.0.${Number(__BUILD_ID__) || 0}`;
 
 const store = {
@@ -58,6 +60,8 @@ export const appInfo = () => ({
   build: Number(__BUILD_ID__) || 0,
   native: __NATIVE_ID__,
   feed: BASE || '(none)',
+  active: store.get(K_ACTIVE) || '-',
+  note: store.get(K_NOTE) || '-',
   from: store.get(K_ACTIVE) === RUN_VERSION ? 'live update' : store.get(K_TRIAL) === RUN_VERSION ? 'live update (on trial)' : 'built into the APK',
 });
 const setStatus = (msg: string) => { statusLine = `${new Date().toLocaleTimeString()}  ${msg}`; };
@@ -68,15 +72,21 @@ export async function startLiveUpdates(): Promise<void> {
   if (!isNativeApp()) return;
   try {
     if (store.get(K_TRIAL) === RUN_VERSION) {
-      setTimeout(async () => {
+      const persist = async (attempt: number): Promise<void> => {
         try {
           const { wv } = await webViewPlugin();
           await within(wv.persistServerBasePath(), 8000, 'Saving the version');
           store.set(K_ACTIVE, RUN_VERSION);
           store.del(K_TRIAL);
+          store.del(K_TRIES);
+          store.set(K_NOTE, `${RUN_VERSION} proved itself and was saved.`);
           setStatus(`Version ${RUN_VERSION} is now permanent.`);
-        } catch (e) { setStatus(`Could not make ${RUN_VERSION} permanent: ${errText(e)}`); }
-      }, 6000);
+        } catch (e) {
+          setStatus(`Could not make ${RUN_VERSION} permanent (try ${attempt}): ${errText(e)}`);
+          if (attempt < 3) setTimeout(() => { void persist(attempt + 1); }, 5000);
+        }
+      };
+      setTimeout(() => { void persist(1); }, 4000);
     }
     setTimeout(async () => {
       try {
@@ -88,6 +98,41 @@ export async function startLiveUpdates(): Promise<void> {
     }, 20000);
   } catch (e) {
     console.warn('Live updates are not available:', e);
+  }
+}
+
+/**
+ * Runs first thing at every start (src/liveBoot.ts). The APK always opens its own built-in web code; if a newer version
+ * was made permanent earlier and the phone did not open it by itself, switch to it again, silently, before anything is shown for long.
+ * Three failed attempts in a row (the new version never got to prove itself) and it gives up and stays on the built-in one.
+ */
+export async function bootIntoActive(): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    const active = store.get(K_ACTIVE);
+    const running = Number(__BUILD_ID__) || 0;
+    const tries = Number(store.get(K_TRIES) || 0) || 0;
+    const plan = bootPlan(active, running, tries);
+    if (plan === 'stay') {
+      if (active && running > 0 && RUN_VERSION !== active) { store.del(K_ACTIVE); store.del(K_TRIES); store.set(K_NOTE, `Saved version ${active} is older than this app (build ${running}); forgotten.`); }
+      return;
+    }
+    if (plan === 'give-up') {
+      store.del(K_ACTIVE); store.del(K_TRIES);
+      store.set(K_NOTE, `Version ${active} did not start ${tries} times in a row; staying on build ${running}.`);
+      return;
+    }
+    const { Filesystem, Directory } = await fsPlugin();
+    try { await Filesystem.stat({ path: `${DIR}/${active}/index.html`, directory: Directory.Data }); }
+    catch { store.del(K_ACTIVE); store.del(K_TRIES); store.set(K_NOTE, `Saved version ${active} has no files any more; staying on build ${running}.`); return; }
+    const { uri } = await within(Filesystem.getUri({ path: `${DIR}/${active}`, directory: Directory.Data }), 5000, 'Finding the folder');
+    const { wv } = await webViewPlugin();
+    store.set(K_TRIES, String(tries + 1));
+    store.set(K_TRIAL, active as string);
+    store.set(K_NOTE, `Start: the phone opened build ${running}; switching to ${active} (try ${tries + 1}).`);
+    await within(wv.setServerBasePath({ path: uri.replace(/^file:\/\//, '') }), 8000, 'The switch');
+  } catch (e) {
+    store.set(K_NOTE, `Start-up switch failed: ${errText(e)}`);
   }
 }
 

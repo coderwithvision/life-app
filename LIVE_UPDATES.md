@@ -24,9 +24,17 @@ I will tell you whenever a change needs this.
 ## Under the hood
 
 * Feed: `https://<owner>.github.io/<repo>/update/version.json` plus `bundle-<version>.zip` (only the newest is kept).
-* Plugin: `@capgo/capacitor-updater` in manual mode (self-hosted, no Capgo account). Code: `src/services/liveUpdate.ts`, `src/components/UpdateBanner.tsx`.
+* No third-party updater plugin any more (the old Capgo one was removed in build 26: its native start-up could reset the phone to the built-in version). Our own code, using Capacitor's own WebView plugin: `src/services/liveUpdate.ts`, `src/components/UpdateBanner.tsx`.
 * Version numbers are the GitHub run number (`1.0.<run>`), so newer builds always win.
 
 ## How a phone switches versions
 
 The app downloads `bundle-<version>.zip` itself (through the web view), unpacks it into its private folder `live/<version>`, and on "Restart now" points the web view at that folder. The version becomes permanent only after it has run for a few seconds; a version that crashes before that is forgotten and the next start opens the one built into the APK. The status of the last check is shown on the More tab, under "Updates".
+
+## Staying on the newest version after a restart
+
+The APK always starts with the web code that was built into it. Two things keep the phone on the live version:
+1. Capacitor remembers the folder (`persistServerBasePath`), saved a few seconds after a new version has started (retried up to 3 times).
+2. A safety net, `bootIntoActive()` (`src/liveBoot.ts`, imported first in `main.tsx`): if the built-in code finds a newer saved version (`live.active`) with its files still on the phone, it switches to it again straight away. After 3 failed tries in a row it gives up and stays on the built-in version.
+
+The Updates box shows "saved <version>" and "Last start: ..." so a fallback can be diagnosed.

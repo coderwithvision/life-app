@@ -15,15 +15,15 @@ export interface Env {
  * CF_TEXT_MODEL / CF_VISION_MODEL (worker variables) are tried first when set.
  */
 const TEXT_MODELS = [
-  '@cf/google/gemma-4-26b-a4b-it',
-  '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   '@cf/mistralai/mistral-small-3.1-24b-instruct',
+  '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  '@cf/google/gemma-4-26b-a4b-it',
   '@cf/meta/llama-3.2-3b-instruct',
 ];
 const VISION_MODELS = [
-  '@cf/google/gemma-4-26b-a4b-it',
-  '@cf/meta/llama-4-scout-17b-16e-instruct',
   '@cf/mistralai/mistral-small-3.1-24b-instruct',
+  '@cf/meta/llama-4-scout-17b-16e-instruct',
+  '@cf/google/gemma-4-26b-a4b-it',
   '@cf/meta/llama-3.2-11b-vision-instruct',
 ];
 const RETIRED = /deprecat|no longer (available|supported)|model (was )?not found|unknown model|no such model|\b5028\b|\b5007\b/i;

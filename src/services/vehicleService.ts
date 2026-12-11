@@ -94,7 +94,7 @@ async function ensureVehicleTag(userId: string) {
 
 // ------------------------------------------------------------------ records
 
-export type NewRecord = Omit<VehicleRecord, 'id' | 'userId' | 'createdAt' | 'at' | 'amount'> & { at?: string; amount?: number };
+export type NewRecord = Omit<VehicleRecord, 'id' | 'userId' | 'vehicleId' | 'createdAt' | 'at' | 'amount'> & { at?: string; amount?: number };
 
 const clean = <T extends object>(o: T): T => sanitizeData(o) as T;
 

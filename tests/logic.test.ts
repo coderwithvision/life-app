@@ -16,7 +16,7 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
-import { parseStamp, fmtDay, dayKey } from '../src/utils/vehicleDates';
+import { parseStamp, fmtDay, dayKey as vehDayKey } from '../src/utils/vehicleDates';
 import { fuelSummary, serviceStatus, costSummary, tyreTrend, currentOdometer, daysLeft, vehicleLife, mileageLinks, parkingLabel, pearson } from '../src/utils/vehicleStats';
 import { buildLinked, entriesOf, linkedRenewalId, isLinkedRenewal } from '../src/utils/linkedRenewals';
 import { legacyToRecord, legacyToLinked } from '../src/utils/vehicleLegacy';
@@ -986,7 +986,7 @@ function vehicleTests() {
   const us = parseStamp('12/31/2026, 3:00:00 PM')!;
   eq('vehicle date: month-first text is read when day-first is impossible', [us.getMonth(), us.getDate(), us.getHours()], [11, 31, 15]);
   eq('vehicle date: ISO instant', parseStamp('2026-12-11T09:30:00.000Z')!.toISOString(), '2026-12-11T09:30:00.000Z');
-  eq('vehicle date: sheet date with time', dayKey('2022-03-22 14:05:00'), '2022-03-22');
+  eq('vehicle date: sheet date with time', vehDayKey('2022-03-22 14:05:00'), '2022-03-22');
   eq('vehicle date: one display format', fmtDay('2026-12-11'), '11 Dec 2026');
 
   const at = (day: number) => new Date(2026, 0, day, 10, 0, 0).toISOString();

@@ -1136,7 +1136,7 @@ export default function App() {
       const unsubTx = financeService.subscribeTransactions(user.uid, (txs) => {
         setTransactions(txs.filter(t => t.type === 'income' || t.type === 'expense' || (t.amount > 0)));
       });
-      const unsubTags = metaService.subscribeTags(setTags);
+      const unsubTags = metaService.subscribeTags(setTags, user.uid);
       const unsubLists = listService.subscribeLists(user.uid, setLists);
       const unsubRoutines = routineService.subscribeRoutines(user.uid, setRoutines);
       const unsubGoals = metaService.subscribeGoals(user.uid, setGoals);

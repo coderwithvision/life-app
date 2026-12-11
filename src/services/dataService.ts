@@ -432,8 +432,10 @@ export const financeService = {
 };
 
 export const metaService = {
-  subscribeTags: (callback: (tags: Tag[]) => void) => shareListener(`tags:${auth.currentUser?.uid || "global"}`, (callback: (tags: Tag[]) => void) => {
-    const userId = auth.currentUser?.uid;
+  subscribeTags: (callback: (tags: Tag[]) => void, ownerId?: string) => shareListener(`tags:${ownerId || auth.currentUser?.uid || "global"}`, (callback: (tags: Tag[]) => void) => {
+    // The owner is passed in by the caller: at start-up the signed-in user is known from the saved session
+    // before Firebase Auth has finished, and the tag query must not fall back to the "global only" one.
+    const userId = ownerId || auth.currentUser?.uid;
     const q = userId 
       ? query(collection(db, 'tags'), where('userId', 'in', [userId, 'global']))
       : query(collection(db, 'tags'), where('userId', '==', 'global'));

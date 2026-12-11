@@ -133,6 +133,9 @@ export interface Transaction {
   userId: string;
   projectId?: string | null;
   goalId?: string | null;
+  /** Set when this expense mirrors a vehicle entry (tyre, parking, accessory): both sides stay in step. */
+  vehicleId?: string;
+  vehicleRecordId?: string;
 }
 
 export type AppFeature = 'tasks' | 'finance' | 'lists' | 'renewals' | 'calories' | 'vehicle' | 'inventory' | 'battery' | 'routines' | 'credit';
@@ -189,6 +192,9 @@ export interface Renewal {
   notes?: string;
   userId: string;
   createdAt: any;
+  /** Set on insurance / PUC / roadside renewals that belong to a vehicle (cannot be deleted on their own). */
+  vehicleId?: string;
+  vehicleKind?: 'insurance' | 'pollution' | 'roadside';
   renewalHistory?: RenewalHistoryInstance[];
   lastRenewedAt?: string;
   renewalCount?: number;
@@ -336,7 +342,11 @@ export interface Vehicle {
   fuelType: 'petrol' | 'diesel' | 'electric' | 'hybrid' | 'cng';
   makeYear?: number;
   odometerReading?: number; // in km or miles
-  insuranceExpiryDate?: string; // YYYY-MM-DD
+  insuranceExpiryDate?: string; // legacy: used to hold the "Vehicle Life" date; read through vehicleLife() in utils/vehicleStats
+  vehicleLifeDate?: string; // YYYY-MM-DD: registration validity as printed on the RC
+  tankCapacityL?: number; // optional; lets the app tell how much fuel is left
+  serviceEveryKm?: number; // optional override of the default service interval
+  serviceEveryMonths?: number;
   ownerName?: string;
   vinNumber?: string;
   notes?: string;
@@ -470,3 +480,40 @@ export interface VehicleRoadsideAssistanceLog {
   createdAt: any;
 }
 
+
+/** One entry in the single vehicle log collection (replaces the six separate log collections). */
+export type VehicleRecordKind = 'fuel' | 'service' | 'bodyshop' | 'tyre' | 'parking' | 'accessory';
+
+export interface VehicleRecord {
+  id: string;
+  userId: string;
+  vehicleId: string;
+  kind: VehicleRecordKind;
+  /** When it happened, always an ISO timestamp (UTC). */
+  at: string;
+  /** Money paid: fuel total, service bill, parking fee, ... */
+  amount: number;
+  odometer?: number;
+  // fuel
+  quantity?: number; // litres
+  pricePerLiter?: number;
+  density?: number;
+  fullTank?: boolean; // false only when the tank was not filled up
+  kmlStored?: number; // mileage the old sheet had worked out; only used when it cannot be calculated
+  // service / body shop
+  remarks?: string;
+  // tyre
+  psi?: number;
+  // parking
+  days?: number;
+  hours?: number;
+  // accessory
+  description?: string;
+  source?: string;
+  /** GPS position taken in the background (never asked for). */
+  place?: string;
+  /** Linked expense in Expenses (tyre, parking, accessory). */
+  txId?: string;
+  importKey?: string;
+  createdAt?: any;
+}

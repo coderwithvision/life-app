@@ -60,3 +60,9 @@ export function closeSharedListeners(): void {
 export function sharedListenerCount(): number {
   return entries.size;
 }
+
+/** The latest data of a shared listener, without opening anything (undefined if nobody is listening yet). */
+export function peekShared<T>(key: string): T | undefined {
+  const e = entries.get(key);
+  return e && e.has ? (e.last as T) : undefined;
+}

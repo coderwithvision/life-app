@@ -128,6 +128,7 @@ import {
   CartesianGrid
 } from 'recharts';
 import { seedOnce } from './services/seedService';
+import { migrateVehicleData } from './services/vehicleService';
 import { scheduleOrderSave } from './utils/orderWrites';
 import { closeSharedListeners } from './services/sharedListener';
 import { importPredefinedTasks, PREDEFINED_TASKS_COMPACT } from './data/predefinedTasks';
@@ -1129,6 +1130,12 @@ export default function App() {
   }, []);
 
   const uid = user?.uid;
+  // One-time move of the old vehicle logs into the single vehicle_records collection (skipped once done).
+  useEffect(() => {
+    if (!uid) return;
+    const t = setTimeout(() => { void migrateVehicleData(uid).catch((e) => console.warn('Vehicle data move will retry next start:', e)); }, 4000);
+    return () => clearTimeout(t);
+  }, [uid]);
   useEffect(() => {
     if (user && uid) {
       seedOnce(uid);

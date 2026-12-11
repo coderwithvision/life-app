@@ -16,6 +16,10 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
+import { parseStamp, fmtDay, dayKey } from '../src/utils/vehicleDates';
+import { fuelSummary, serviceStatus, costSummary, tyreTrend, currentOdometer, daysLeft, vehicleLife, mileageLinks, parkingLabel, pearson } from '../src/utils/vehicleStats';
+import { buildLinked, entriesOf, linkedRenewalId, isLinkedRenewal } from '../src/utils/linkedRenewals';
+import { legacyToRecord, legacyToLinked } from '../src/utils/vehicleLegacy';
 import { shareListener, closeSharedListeners, sharedListenerCount } from '../src/services/sharedListener';
 import { bootPlan, buildOf, downloadUrls, planUpdate } from '../src/utils/liveUpdatePlan';
 import { ALL_SET_CHIPS, PALETTE_2D, PALETTE_3D } from '../src/utils/mathPalette';
@@ -976,6 +980,91 @@ async function backTests() {
   d(); base();
 }
 
+function vehicleTests() {
+  const d = parseStamp('11/12/2026, 3:05:00 pm')!;
+  eq('vehicle date: locale text (day first, pm) is read', [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()], [2026, 11, 11, 15, 5]);
+  const us = parseStamp('12/31/2026, 3:00:00 PM')!;
+  eq('vehicle date: month-first text is read when day-first is impossible', [us.getMonth(), us.getDate(), us.getHours()], [11, 31, 15]);
+  eq('vehicle date: ISO instant', parseStamp('2026-12-11T09:30:00.000Z')!.toISOString(), '2026-12-11T09:30:00.000Z');
+  eq('vehicle date: sheet date with time', dayKey('2022-03-22 14:05:00'), '2022-03-22');
+  eq('vehicle date: one display format', fmtDay('2026-12-11'), '11 Dec 2026');
+
+  const at = (day: number) => new Date(2026, 0, day, 10, 0, 0).toISOString();
+  const v: any = { id: 'v1', vehicleName: 'Car', vehicleType: 'car', odometerReading: 1000 };
+  const rec = (o: any) => ({ userId: 'u', vehicleId: 'v1', ...o });
+  const fuel = [
+    rec({ id: 'f1', kind: 'fuel', at: at(1), odometer: 1000, quantity: 40, amount: 4000, fullTank: true, density: 0.74 }),
+    rec({ id: 'f2', kind: 'fuel', at: at(20), odometer: 1400, quantity: 20, amount: 2000, density: 0.75 }),
+    rec({ id: 'f3', kind: 'fuel', at: at(40), odometer: 1700, quantity: 10, amount: 1000, fullTank: false, density: 0.74 }),
+    rec({ id: 'f4', kind: 'fuel', at: at(60), odometer: 1900, quantity: 20, amount: 2000, density: 0.76 }),
+  ];
+  const fs = fuelSummary(v, fuel);
+  const r4 = fs.rows.find((r) => r.id === 'f4')!;
+  const r2 = fs.rows.find((r) => r.id === 'f2')!;
+  eq('fuel: km/L of a full-to-full stretch', Math.round(r2.kml! * 100) / 100, 20);
+  eq('fuel: a part fill is added to the next full one', [r4.distance, Math.round(r4.kml! * 100) / 100, Math.round(r4.costPerKm! * 100) / 100], [500, 16.67, 6]);
+  eq('fuel: first fill has no mileage', fs.rows.find((r) => r.id === 'f1')!.kml, undefined);
+  eq('fuel: overall average and running cost per km', [Math.round(fs.avgKml! * 100) / 100, Math.round(fs.costPerKm! * 100) / 100], [18, 5.56]);
+  eq('fuel: cumulative distance, litres, spend', [r4.cumDistance, r4.cumLitres, r4.cumSpend], [900, 50, 5000]);
+  eq('fuel: tank is full right after a fill-up', [Math.round(fs.fuelLeftL!), Math.round(fs.rangeLeftKm!)], [40, 720]);
+  const later = fuelSummary(v, [...fuel, rec({ id: 's9', kind: 'service', at: at(70), odometer: 2500, amount: 5000 })]);
+  eq('fuel: fuel left falls with distance driven since the last fill-up', [Math.round(later.fuelLeftL! * 10) / 10], [6.7]);
+  eq('odometer: highest reading anywhere', currentOdometer(v, [...fuel, rec({ id: 's9', kind: 'service', at: at(70), odometer: 2500, amount: 1 })]), 2500);
+
+  const svc = [rec({ id: 's1', kind: 'service', at: at(1), odometer: 1000, amount: 3000 })];
+  const st = serviceStatus(v, [...fuel, ...svc], new Date(2026, 2, 5));
+  eq('service: km since the last one and when the next is due', [st.kmSince, st.dueOdometer, st.kmLeft, st.overdue], [900, 11000, 9100, false]);
+  eq('service: due by date when that comes first', st.dueDate, '2027-01-01');
+  const bike = serviceStatus({ ...v, vehicleType: 'motorcycle' }, [...fuel, ...svc], new Date(2026, 2, 5));
+  eq('service: bikes use a shorter interval', [bike.intervalKm, bike.intervalMonths], [4000, 6]);
+  eq('service: overdue when the km are used up', serviceStatus(v, [...svc, rec({ id: 'x', kind: 'fuel', at: at(30), odometer: 12000, quantity: 1, amount: 1 })], new Date(2026, 2, 5)).overdue, true);
+
+  const cs = costSummary(v, [...fuel, ...svc], [{ at: at(5), amount: 12000, kind: 'insurance' }], new Date(2026, 2, 1));
+  eq('cost: total ownership', cs.total, 4000 + 2000 + 1000 + 2000 + 3000 + 12000);
+  eq('cost: by kind', [cs.byKind.fuel, cs.byKind.service, cs.byKind.insurance], [9000, 3000, 12000]);
+  eq('cost: this year', cs.thisYear, cs.total);
+  eq('cost: per km over the tracked distance', Math.round(cs.perKm!), Math.round(24000 / 900));
+  eq('cost: per month is positive', cs.perMonth! > 0, true);
+
+  const ty = tyreTrend([rec({ id: 't1', kind: 'tyre', at: at(1), psi: 30 }), rec({ id: 't2', kind: 'tyre', at: at(5), psi: 32 }), rec({ id: 't3', kind: 'tyre', at: at(9), psi: 31 })]);
+  eq('tyre: latest, change and direction', [ty!.latest, ty!.delta, ty!.direction, ty!.series], [31, -1, 'down', [30, 32, 31]]);
+  eq('days left', daysLeft('2026-12-21', new Date(2026, 11, 11)), 10);
+  eq('days left: past', daysLeft('2026-12-01', new Date(2026, 11, 11)), -10);
+  eq('parking label', [parkingLabel({ days: 0, hours: 1 }), parkingLabel({ days: 2, hours: 3 })], ['1 hour', '2 days 3 hours']);
+  eq('vehicle life: own field wins', vehicleLife({ vehicleLifeDate: '2035-01-01', insuranceExpiryDate: '2027-01-01' }), '2035-01-01');
+  eq('vehicle life: old box is life unless it equals the insurance date', [vehicleLife({ insuranceExpiryDate: '2035-01-01' }, '2027-01-01'), vehicleLife({ insuranceExpiryDate: '2027-01-01' }, '2027-01-01')], ['2035-01-01', '']);
+  eq('pearson: perfect line', Math.round(pearson([1, 2, 3, 4], [2, 4, 6, 8])! * 100), 100);
+  const many = Array.from({ length: 8 }, (_, i) => rec({ id: `m${i}`, kind: 'fuel', at: at(1 + i * 5), odometer: 1000 + i * 300, quantity: 18 + (i % 4) * 2, amount: 2000, density: 0.7 + i * 0.01 }));
+  const links = mileageLinks(many, fuelSummary(v, many));
+  eq('mileage links: density vs km/L is reported with enough fills', links.some((l) => l.factor === 'Fuel density'), true);
+
+  // linked renewals
+  const veh: any = { id: 'v1', vehicleName: 'Car', ownerName: 'A' };
+  const a = buildLinked(veh, 'insurance', undefined, [
+    { id: 'e1', date: '2024-01-10', expiry: '2025-01-09', cost: 10000, issuer: 'HDFC' },
+    { id: 'e2', date: '2025-01-08', expiry: '2026-01-07', cost: 11000, issuer: 'ICICI' },
+  ]);
+  eq('linked: newest entry drives the renewal', [a.expiryDate, a.issuer, a.renewalCount, a.vehicleKind], ['2026-01-07', 'ICICI', 2, 'insurance']);
+  eq('linked: each entry knows the expiry it replaced', a.renewalHistory!.map((h) => [h.id, h.previousExpiryDate]), [['e2', '2025-01-09'], ['e1', '']]);
+  const b = buildLinked(veh, 'insurance', { ...a, id: linkedRenewalId('v1', 'insurance') } as any, [{ id: 'e3', date: '2026-01-05', expiry: '2027-01-04', cost: 12000 }]);
+  eq('linked: adding keeps the old entries', [b.expiryDate, b.renewalHistory!.length], ['2027-01-04', 3]);
+  const c = buildLinked(veh, 'insurance', { ...b, id: 'x' } as any, [], ['e3']);
+  eq('linked: removing the newest entry rolls the expiry back', [c.expiryDate, c.renewalCount], ['2026-01-07', 2]);
+  eq('linked: same id twice is one entry', buildLinked(veh, 'pollution', undefined, [{ id: 'p', date: '2026-01-01', expiry: '2026-07-01', cost: 100 }, { id: 'p', date: '2026-01-01', expiry: '2026-07-01', cost: 120 }]).renewalHistory!.length, 1);
+  eq('linked: entries read back from a renewal', entriesOf({ ...a, id: 'z' } as any).map((e) => e.cost), [11000, 10000]);
+  eq('linked: protected ids', [isLinkedRenewal({ id: 'veh_v1_insurance' }), isLinkedRenewal({ id: 'abc', vehicleId: 'v1' }), isLinkedRenewal({ id: 'abc' })], [true, true, false]);
+
+  // old data -> new model
+  const lr = legacyToRecord('vehicle_fuel_logs', 'old1', { vehicleId: 'v1', logTimestamp: '11/12/2026, 3:05:00 pm', quantity: 10, pricePerLiter: 100, totalAmount: 1000, odometerReading: 500, location: '12.9000, 77.5000', calcAvgKml: 15 })!;
+  eq('legacy fuel: id, amount, place, stored mileage', [lr.id, lr.data.amount, lr.data.place, lr.data.kmlStored, lr.data.fullTank, lr.data.kind], ['fuel_old1', 1000, '12.9000, 77.5000', 15, true, 'fuel']);
+  eq('legacy fuel: date is now an ISO instant', /^\d{4}-\d{2}-\d{2}T/.test(lr.data.at), true);
+  const lp = legacyToRecord('vehicle_parking_logs', 'p1', { vehicleId: 'v1', location: 'Mall B2', pricePaid: 40, logTimestamp: '2026-12-01 10:00:00' })!;
+  eq('legacy parking: typed place kept, amount mapped', [lp.data.place, lp.data.amount], ['Mall B2', 40]);
+  const li = legacyToLinked('vehicle_insurance_logs', 'i1', { vehicleId: 'v1', renewalDate: '2025-01-08', validUptoDate: '2026-01-07', insuranceCompany: 'ICICI', price: 11000 })!;
+  eq('legacy insurance becomes a linked entry', [li.kind, li.entry.expiry, li.entry.cost, li.entry.issuer], ['insurance', '2026-01-07', 11000, 'ICICI']);
+  eq('legacy: unknown collection is ignored', legacyToRecord('whatever', 'x', { vehicleId: 'v1' }), null);
+}
+
 async function savingTests() {
   eq('order save: nothing moved, nothing written', changedPositions(['a', 'b', 'c'], (id) => ({ a: 0, b: 1, c: 2 } as any)[id]), []);
   eq('order save: only the swapped items are written', changedPositions(['b', 'a', 'c'], (id) => ({ a: 0, b: 1, c: 2 } as any)[id]), [{ id: 'b', index: 0 }, { id: 'a', index: 1 }]);
@@ -1020,6 +1109,7 @@ aiTests()
   .then(workerTests)
   .then(backTests)
   .then(savingTests)
+  .then(() => vehicleTests())
   .catch((e) => { failed++; console.log('FAIL ai tests crashed:', e?.message || e); })
   .finally(() => {
     console.log(failed ? `\n${failed} FAILED, ${passed} passed` : `\nAll ${passed} checks passed`);

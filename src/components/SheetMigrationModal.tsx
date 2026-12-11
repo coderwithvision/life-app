@@ -4,8 +4,11 @@ import { X, FileSpreadsheet, Upload, Loader2, CheckCircle2, AlertCircle, Car, Ar
 import * as XLSX from 'xlsx';
 import { collection, doc, query, where, serverTimestamp } from 'firebase/firestore';
 import { getDocs, writeBatch, addDoc, updateDoc } from '../services/firestoreMeter';
+import { legacyToRecord, legacyToLinked, shortHash } from '../utils/vehicleLegacy';
+import { saveLinked } from '../services/vehicleService';
+import type { LinkedEntry, LinkedKind } from '../utils/linkedRenewals';
 import { db } from '../firebase';
-import type { Vehicle } from '../types';
+import type { Vehicle, Renewal } from '../types';
 import {
   buildPlan, matchVehicleId, normName, COLLECTIONS,
   type MigrationPlan, type SheetRow, type PlannedVehicle,
@@ -13,6 +16,7 @@ import {
 
 interface Props {
   vehicles: Vehicle[];
+  renewals?: Renewal[];
   currentUserUid: string;
   onClose: () => void;
   onDone: () => void;
@@ -32,7 +36,7 @@ const LABELS: Record<string, string> = {
 const clean = <T extends Record<string, any>>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
-export function SheetMigrationModal({ vehicles, currentUserUid, onClose, onDone }: Props) {
+export function SheetMigrationModal({ vehicles, renewals = [], currentUserUid, onClose, onDone }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [fileName, setFileName] = useState('');
@@ -92,7 +96,6 @@ export function SheetMigrationModal({ vehicles, currentUserUid, onClose, onDone 
         const ref = await addDoc(collection(db, 'vehicles'), clean({
           ...pv,
           odometerReading: plan.maxOdometer[key] || 0,
-          insuranceExpiryDate: plan.insuranceExpiry[key] || undefined,
           userId: currentUserUid,
           createdAt: serverTimestamp(),
         }));
@@ -103,15 +106,14 @@ export function SheetMigrationModal({ vehicles, currentUserUid, onClose, onDone 
       // 2. what is already imported (so running this twice never doubles anything)
       setProgress('Checking what is already in your garage…');
       const have = new Set<string>();
-      for (const c of new Set<string>(plan.logs.map((l) => String(l.collection)))) {
-        const snap = await getDocs(query(collection(db, c), where('userId', '==', currentUserUid)));
-        snap.forEach((d) => { const k = (d.data() as any).importKey; if (k) have.add(k); });
-      }
+      const snap = await getDocs(query(collection(db, 'vehicle_records'), where('userId', '==', currentUserUid)));
+      snap.forEach((d) => { const k = (d.data() as any).importKey; if (k) have.add(k); });
 
-      // 3. write the new log rows
+      // 3. write the new rows: entries go to the vehicle log, insurance / PUC / roadside go to Renewals
       const todo = plan.logs.filter((l) => !have.has(l.importKey));
       let unmatched = 0;
       let written = 0;
+      const linkedByVehicle = new Map<string, { vehicleId: string; kind: LinkedKind; entries: LinkedEntry[] }>();
       for (let i = 0; i < todo.length; i += 400) {
         setProgress(`Saving ${Math.min(i + 400, todo.length)} of ${todo.length}…`);
         const batch = writeBatch(db);
@@ -119,24 +121,36 @@ export function SheetMigrationModal({ vehicles, currentUserUid, onClose, onDone 
         for (const l of todo.slice(i, i + 400)) {
           const vehicleId = idByName.get(normName(l.vehicleName)) || matchVehicleId(l.vehicleName, known);
           if (!vehicleId) { unmatched++; continue; }
-          batch.set(doc(collection(db, l.collection)), {
-            ...l.data,
-            vehicleId,
-            importKey: l.importKey,
-            userId: currentUserUid,
-            createdAt: serverTimestamp(),
-          });
-          ops++;
+          const oldId = shortHash(`${vehicleId}|${l.importKey}`);
+          const src = { ...l.data, vehicleId, importKey: l.importKey };
+          const rec = legacyToRecord(l.collection, oldId, src);
+          if (rec) {
+            batch.set(doc(db, 'vehicle_records', rec.id), { ...rec.data, userId: currentUserUid, createdAt: serverTimestamp() });
+            ops++;
+            continue;
+          }
+          const lk = legacyToLinked(l.collection, oldId, src);
+          if (lk && lk.entry.expiry) {
+            const key = `${lk.vehicleId}|${lk.kind}`;
+            const cur = linkedByVehicle.get(key) || { vehicleId: lk.vehicleId, kind: lk.kind, entries: [] };
+            cur.entries.push(lk.entry);
+            linkedByVehicle.set(key, cur);
+            written++;
+          }
         }
         if (ops) { await batch.commit(); written += ops; }
       }
+      for (const grp of linkedByVehicle.values()) {
+        const veh = known.find((k) => k.id === grp.vehicleId);
+        const full = vehicles.find((x) => x.id === grp.vehicleId) || (veh ? ({ id: veh.id, vehicleName: veh.vehicleName } as Vehicle) : null);
+        if (full) await saveLinked(full, grp.kind, renewals, { add: grp.entries });
+      }
 
-      // 4. bring existing vehicles' odometer / insurance date up to date (never backwards)
+      // 4. bring existing vehicles' odometer up to date (never backwards)
       for (const v of vehicles) {
         const key = normName(v.vehicleName);
         const patch: Record<string, any> = {};
         if ((plan.maxOdometer[key] || 0) > (v.odometerReading || 0)) patch.odometerReading = plan.maxOdometer[key];
-        if (plan.insuranceExpiry[key] && plan.insuranceExpiry[key] > (v.insuranceExpiryDate || '')) patch.insuranceExpiryDate = plan.insuranceExpiry[key];
         if (Object.keys(patch).length) { try { await updateDoc(doc(db, 'vehicles', v.id), patch); } catch { /* non-blocking */ } }
       }
 

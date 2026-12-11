@@ -9,6 +9,7 @@ import { downscaleForAi } from '../utils/imageScale';
 import { checkPreflightAiLimits, recordCloudAiUsage } from './aiUsageCloudService';
 import { apiFetch } from '../lib/api';
 import { purgeExpiredArchiveMedia } from '../utils/archiveRetention';
+import { LINKED_PREFIX } from '../utils/linkedRenewals';
 
 function isPlainObject(obj: any): boolean {
   return (
@@ -18,7 +19,7 @@ function isPlainObject(obj: any): boolean {
   );
 }
 
-function sanitizeData(data: any): any {
+export function sanitizeData(data: any): any {
   if (data === undefined) {
     return null;
   }
@@ -45,7 +46,7 @@ function sanitizeData(data: any): any {
   return data;
 }
 
-function cleanHistoryRecord(record: RenewalHistoryInstance): RenewalHistoryInstance {
+export function cleanHistoryRecord(record: RenewalHistoryInstance): RenewalHistoryInstance {
   const cleaned: any = { ...record };
   // Remove obsolete/redundant duplicate base64 fields that balloon document size
   delete cleaned.previousFrontImageUrl;
@@ -156,7 +157,11 @@ export const renewalsService = {
     }
   },
 
-  deleteRenewal: async (id: string) => {
+  deleteRenewal: async (id: string, opts?: { force?: boolean }) => {
+    // Insurance / PUC / roadside of a vehicle only go away together with the vehicle.
+    if (id.startsWith(LINKED_PREFIX) && !opts?.force) {
+      throw new Error('This belongs to a vehicle. Delete the vehicle to remove it.');
+    }
     try {
       const docRef = doc(db, 'renewals', id);
       await deleteDoc(docRef);

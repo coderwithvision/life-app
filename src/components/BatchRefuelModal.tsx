@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { collection, doc, serverTimestamp } from 'firebase/firestore';
+import { legacyToRecord } from '../utils/vehicleLegacy';
 import { writeBatch, updateDoc, addDoc } from '../services/firestoreMeter';
 import { db } from '../firebase';
 import { Vehicle, OperationType } from '../types';
@@ -536,44 +537,27 @@ export function BatchRefuelModal({
 
           if (!mappedVehId) return;
 
-          const newDocRef = doc(collection(db, 'vehicle_fuel_logs'));
+          const newDocRef = doc(collection(db, 'vehicle_records'));
 
           const curHighest = vehicleHighestOdometer.get(mappedVehId) || 0;
           if (row.odometerReading > curHighest) {
             vehicleHighestOdometer.set(mappedVehId, row.odometerReading);
           }
 
-          batch.set(newDocRef, {
+          const rec = legacyToRecord('vehicle_fuel_logs', newDocRef.id, {
             vehicleId: mappedVehId,
-            vehicleName: row.vehicleName || targetVehicle?.vehicleName || 'Vehicle',
-            entryNo: row.entryNo || '',
             odometerReading: row.odometerReading || 0,
-            avgKml: row.avgKml || 0,
-            rangeKm: row.rangeKm || 0,
             density: row.density || 0,
             pricePerLiter: row.pricePerLiter || 0,
             quantity: row.quantity || 0,
-            liters: row.quantity || 0,
             totalAmount: row.totalAmount || 0,
-            totalCost: row.totalAmount || 0,
-            distanceKm: row.distanceKm || 0,
-            calcAvgKml: row.calcAvgKml || 0,
-            cumulativeDistanceKm: row.cumulativeDistanceKm || 0,
-            cumulativeQuantityL: row.cumulativeQuantityL || 0,
-            cumulativeAverageKml: row.cumulativeAverageKml || 0,
-            cumulativeExpenditureInr: row.cumulativeExpenditureInr || 0,
-            runningCostPerKm: row.runningCostPerKm || 0,
-            fuelLeftInTank: row.fuelLeftInTank || 0,
-            mileageLeft: row.mileageLeft || 0,
+            calcAvgKml: row.calcAvgKml || row.avgKml || 0,
             logTimestamp: row.logTimestamp,
             refuelDate: row.refuelDate,
-            location: row.location || 'Batch Import',
-            station: row.location || 'Batch Import',
             fullTank: row.fullTank,
-            notes: row.notes || `Entry ${row.entryNo || 'Imported'}`,
-            userId: currentUserUid,
-            createdAt: serverTimestamp()
           });
+          if (!rec) return;
+          batch.set(newDocRef, { ...rec.data, userId: currentUserUid, createdAt: serverTimestamp() });
         });
 
         await batch.commit();

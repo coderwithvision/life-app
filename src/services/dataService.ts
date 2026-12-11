@@ -1,4 +1,5 @@
-import { shareListener } from './sharedListener';
+import { shareListener, peekShared } from './sharedListener';
+import { expenseEdited, expenseDeleted } from './vehicleService';
 import { collection, doc, query, where, serverTimestamp, Timestamp, orderBy } from 'firebase/firestore';
 import { addDoc, updateDoc, onSnapshot, getDocs, getDoc, setDoc, deleteDoc } from './firestoreMeter';
 import { db, auth } from '../firebase';
@@ -416,6 +417,10 @@ export const financeService = {
     try {
       const docRef = doc(db, 'transactions', txId);
       await updateDoc(docRef, sanitizeData(updates));
+      // an expense that mirrors a vehicle entry carries its amount and day over to that entry
+      const uid = auth.currentUser?.uid;
+      const linked = uid ? peekShared<Transaction[]>(`transactions:${uid}`)?.find((t) => t.id === txId) : undefined;
+      if (linked?.vehicleRecordId) void expenseEdited(linked, updates);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `transactions/${txId}`);
     }
@@ -424,7 +429,10 @@ export const financeService = {
   deleteTransaction: async (txId: string) => {
     try {
       const docRef = doc(db, 'transactions', txId);
+      const uid = auth.currentUser?.uid;
+      const linked = uid ? peekShared<Transaction[]>(`transactions:${uid}`)?.find((t) => t.id === txId) : undefined;
       await deleteDoc(docRef);
+      if (linked?.vehicleRecordId) void expenseDeleted(linked);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `transactions/${txId}`);
     }

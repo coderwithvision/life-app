@@ -68,7 +68,7 @@ Extract key vehicle details into structured JSON:
 - fuelType: Choose one of "petrol", "diesel", "electric", "hybrid", "cng"
 - makeYear: Manufacturing year as a 4-digit number (e.g., 2021)
 - odometerReading: Current odometer reading in km if shown (number or 0)
-- insuranceExpiryDate: Insurance expiry date in YYYY-MM-DD format if visible
+- vehicleLifeDate: Date until which the registration is valid ("Regn. valid upto" / "Validity" / "Valid till") in YYYY-MM-DD format if visible. Do NOT use an insurance date here
 - ownerName: Registered owner name
 - vinNumber: Chassis number or VIN if visible
 - notes: Summary or additional specs found`;
@@ -91,7 +91,7 @@ const scanVehicleRc: Task = {
       fuelType: str('petrol, diesel, electric, hybrid, cng'),
       makeYear: num('Manufacture year'),
       odometerReading: num('Odometer reading'),
-      insuranceExpiryDate: str('Insurance expiry YYYY-MM-DD'),
+      vehicleLifeDate: str('Registration valid upto, YYYY-MM-DD'),
       ownerName: str('Owner name'),
       vinNumber: str('VIN / Chassis number'),
       notes: str('Summary notes'),

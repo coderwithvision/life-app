@@ -15,6 +15,7 @@ import {
   User,
   Building,
   Trash2,
+  Lock,
   Edit2,
   Upload,
   Camera,
@@ -40,6 +41,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react';
 import { Renewal, RenewalCategory, RenewalCustomField, RenewalHistoryInstance } from '../types';
+import { isLinkedRenewal } from '../utils/linkedRenewals';
 import { renewalsService } from '../services/renewalsService';
 import { auth } from '../firebase';
 import { differenceInDays, format, parseISO } from 'date-fns';
@@ -524,6 +526,7 @@ export function RenewalsTab() {
                       <span className="text-[12px] font-bold truncate">
                         {CATEGORY_LABELS[item.category] || item.category}
                         {item.issuer ? ` · ${item.issuer}` : ''}
+                        {isLinkedRenewal(item) ? ' · vehicle' : ''}
                       </span>
                     </div>
                     <h4 className="text-[15px] font-black text-slate-900 leading-snug truncate">{item.title}</h4>
@@ -584,9 +587,15 @@ export function RenewalsTab() {
                     <button type="button" onClick={() => { setEditingRenewal(item); setShowFormModal(true); setMenuOpenId(null); }} className="flex-1 py-2 rounded-xl bg-slate-50 text-slate-700 text-[12px] font-bold flex items-center justify-center gap-1.5">
                       <Edit2 size={14} /> Edit
                     </button>
-                    <button type="button" onClick={() => { setRenewalToDelete(item); setMenuOpenId(null); }} className="flex-1 py-2 rounded-xl bg-rose-50 text-rose-600 text-[12px] font-bold flex items-center justify-center gap-1.5">
-                      <Trash2 size={14} /> Delete
-                    </button>
+                    {isLinkedRenewal(item) ? (
+                      <span className="flex-1 py-2 rounded-xl bg-slate-50 text-slate-400 text-[11px] font-bold flex items-center justify-center gap-1.5 text-center leading-tight px-1">
+                        <Lock size={13} /> Stays with its vehicle
+                      </span>
+                    ) : (
+                      <button type="button" onClick={() => { setRenewalToDelete(item); setMenuOpenId(null); }} className="flex-1 py-2 rounded-xl bg-rose-50 text-rose-600 text-[12px] font-bold flex items-center justify-center gap-1.5">
+                        <Trash2 size={14} /> Delete
+                      </button>
+                    )}
                   </div>
                 )}
               </motion.div>

@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Fuel, Gauge, MapPin, X, Loader2 } from 'lucide-react';
-import { collection, query, serverTimestamp, where } from 'firebase/firestore';
 import { watchOwned } from '../services/watch';
-import { addDoc } from '../services/firestoreMeter';
-import { db } from '../firebase';
-import { handleFirestoreError } from '../lib/error-handler';
-import { OperationType } from '../types';
-import type { Vehicle } from '../types';
+import { addRecord, watchRecords } from '../services/vehicleService';
+import { AmountStepper, CountStepper } from './AmountStepper';
+import type { Vehicle, VehicleRecord } from '../types';
 import { success } from '../utils/haptics';
+import { currentOdometer } from '../utils/vehicleStats';
+import { stampMs } from '../utils/vehicleDates';
 
 export type VehicleEntryKind = 'fuel' | 'tyre' | 'parking';
 
@@ -30,23 +29,6 @@ export function useVehicles(userId: string, enabled: boolean) {
   return { vehicles, current, setVehicleId };
 }
 
-/** The place name is typed (parking) or taken from the phone when it answers quickly (fuel). */
-const where_ = async (): Promise<string> => {
-  let loc = 'Current Location';
-  try {
-    if (navigator.geolocation) {
-      await new Promise<void>((resolve) => {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => { loc = `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`; resolve(); },
-          () => resolve(),
-          { timeout: 2500 },
-        );
-      });
-    }
-  } catch { /* ignore */ }
-  return loc;
-};
-
 const fieldCls = 'w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-[14px] font-semibold text-slate-800';
 const labelCls = 'text-[11px] font-black text-slate-500 uppercase tracking-wide';
 
@@ -61,46 +43,44 @@ export default function VehicleQuickSheet({ userId, symbol, vehicles, vehicleId,
   onClose: () => void;
 }) {
   const vehicle = vehicles.find((v) => v.id === vehicleId);
+  const [records, setRecords] = useState<VehicleRecord[]>([]);
+  useEffect(() => watchRecords(userId, setRecords), [userId]);
+  const mine = records.filter((r) => r.vehicleId === vehicleId);
+  const cur = currentOdometer(vehicle, mine);
+  const lastFuel = mine.filter((r) => r.kind === 'fuel').sort((a, b) => stampMs(b.at) - stampMs(a.at))[0];
+
   const [kind, setKind] = useState<VehicleEntryKind>(initial);
   const [odo, setOdo] = useState<string>('');
   const [price, setPrice] = useState<string>(mem.get('today.fuelPrice'));
   const [litres, setLitres] = useState<string>('');
+  const [full, setFull] = useState(true);
   const [psi, setPsi] = useState<string>(mem.get('today.psi') || '32');
-  const [tyreCost, setTyreCost] = useState<string>('0');
-  const [place, setPlace] = useState<string>(mem.get('today.parkPlace'));
-  const [parkCost, setParkCost] = useState<string>('');
+  const [tyreCost, setTyreCost] = useState<number>(0);
+  const [parkCost, setParkCost] = useState<number>(10);
+  const [days, setDays] = useState<number>(0);
+  const [hours, setHours] = useState<number>(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => { setOdo(vehicle?.odometerReading ? String(vehicle.odometerReading) : ''); }, [vehicle?.id]);
-
   const total = (Number(price) || 0) * (Number(litres) || 0);
-  const ready = !!vehicle && (kind === 'fuel' ? Number(price) > 0 && Number(litres) > 0 : kind === 'tyre' ? Number(psi) > 0 : place.trim().length > 0);
+  const ready = !!vehicle && (kind === 'fuel' ? Number(price) > 0 && Number(litres) > 0 && Number(odo) > 0 : kind === 'tyre' ? Number(psi) > 0 : days > 0 || hours > 0);
 
   const save = async () => {
     if (!vehicle || !ready || busy) return;
     setBusy(true);
     setError('');
     try {
-      const logTimestamp = new Date().toLocaleString();
-      const base = { vehicleId: vehicle.id, userId, logTimestamp, createdAt: serverTimestamp() };
       if (kind === 'fuel') {
-        await addDoc(collection(db, 'vehicle_fuel_logs'), {
-          ...base,
-          odometerReading: Number(odo) || 0,
-          density: 0.745,
-          pricePerLiter: Number(price),
-          quantity: Number(litres),
-          totalAmount: total,
-          location: await where_(),
-        });
+        await addRecord(vehicle, {
+          kind: 'fuel', odometer: Number(odo), density: lastFuel?.density ?? 0.745, pricePerLiter: Number(price),
+          quantity: Number(litres), amount: Math.round(total * 100) / 100, fullTank: full,
+        }, cur);
         mem.set('today.fuelPrice', price);
       } else if (kind === 'tyre') {
-        await addDoc(collection(db, 'vehicle_tyre_logs'), { ...base, tyrePressurePsi: Number(psi), pricePaid: Number(tyreCost) || 0 });
+        await addRecord(vehicle, { kind: 'tyre', psi: Number(psi), amount: tyreCost }, cur);
         mem.set('today.psi', psi);
       } else {
-        await addDoc(collection(db, 'vehicle_parking_logs'), { ...base, location: place.trim(), pricePaid: Number(parkCost) || 0 });
-        mem.set('today.parkPlace', place.trim());
+        await addRecord(vehicle, { kind: 'parking', amount: parkCost, days, hours }, cur);
       }
       success();
       onClose();
@@ -142,24 +122,29 @@ export default function VehicleQuickSheet({ userId, symbol, vehicles, vehicleId,
 
         {kind === 'fuel' && (
           <div className="grid grid-cols-3 gap-2">
-            <div><label className={labelCls}>Odometer</label><input inputMode="decimal" value={odo} onChange={(e) => setOdo(e.target.value)} className={fieldCls} /></div>
+            <div><label className={labelCls}>Odometer</label><input inputMode="decimal" value={odo} onChange={(e) => setOdo(e.target.value)} placeholder={cur ? String(cur) : ''} className={fieldCls} /></div>
             <div><label className={labelCls}>{symbol}/litre</label><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} className={fieldCls} /></div>
             <div><label className={labelCls}>Litres</label><input inputMode="decimal" value={litres} onChange={(e) => setLitres(e.target.value)} className={fieldCls} /></div>
-            <div className="col-span-3 text-[13px] font-bold text-slate-500">Total {symbol}{Math.round(total * 100) / 100}</div>
+            <label className="col-span-2 flex items-center gap-2 text-[13px] font-bold text-slate-600"><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} /> Tank filled to the top</label>
+            <div className="text-[13px] font-bold text-slate-500 text-right">Total {symbol}{Math.round(total * 100) / 100}</div>
           </div>
         )}
         {kind === 'tyre' && (
           <div className="grid grid-cols-2 gap-2">
-            <div><label className={labelCls}>Pressure (PSI)</label><input inputMode="decimal" value={psi} onChange={(e) => setPsi(e.target.value)} className={fieldCls} /></div>
-            <div><label className={labelCls}>Paid ({symbol})</label><input inputMode="decimal" value={tyreCost} onChange={(e) => setTyreCost(e.target.value)} className={fieldCls} /></div>
+            <div><label className={labelCls}>Pressure (PSI)</label><input inputMode="decimal" value={psi} onChange={(e) => setPsi(e.target.value)} className={`${fieldCls} h-11`} /></div>
+            <AmountStepper label={`Paid (${symbol})`} value={tyreCost} onChange={setTyreCost} step={10} size="sm" />
           </div>
         )}
         {kind === 'parking' && (
-          <div className="grid grid-cols-3 gap-2">
-            <div className="col-span-2"><label className={labelCls}>Where</label><input value={place} onChange={(e) => setPlace(e.target.value)} placeholder="e.g. Mall basement B2" className={fieldCls} /></div>
-            <div><label className={labelCls}>Paid ({symbol})</label><input inputMode="decimal" value={parkCost} onChange={(e) => setParkCost(e.target.value)} className={fieldCls} /></div>
+          <div className="space-y-2">
+            <AmountStepper label={`Paid (${symbol})`} value={parkCost} onChange={setParkCost} step={10} />
+            <div className="grid grid-cols-2 gap-2">
+              <CountStepper label="Days" unit="day" value={days} onChange={setDays} />
+              <CountStepper label="Hours" unit="hour" value={hours} onChange={setHours} max={23} />
+            </div>
           </div>
         )}
+        {(kind === 'tyre' || kind === 'parking') && <p className="text-[11px] text-slate-400">Shows in Expenses too, when an amount is paid.</p>}
 
         {error && <p className="text-[12px] font-semibold text-rose-600">{error}</p>}
         <button onClick={save} disabled={!ready || busy}

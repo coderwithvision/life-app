@@ -2,7 +2,8 @@ import React, { useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { X, FileSpreadsheet, Upload, Loader2, CheckCircle2, AlertCircle, Car, ArrowRight } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { collection, doc, getDocs, query, where, writeBatch, addDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, query, where, serverTimestamp } from 'firebase/firestore';
+import { getDocs, writeBatch, addDoc, updateDoc } from '../services/firestoreMeter';
 import { db } from '../firebase';
 import type { Vehicle } from '../types';
 import {

@@ -21,7 +21,9 @@ import {
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, CartesianGrid } from 'recharts';
 import { BatteryDevice, BatteryReplacement } from '../types';
-import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, query, where, serverTimestamp } from 'firebase/firestore';
+import { watchOwned } from '../services/watch';
+import { addDoc, updateDoc, deleteDoc } from '../services/firestoreMeter';
 import { db, auth } from '../firebase';
 import { handleFirestoreError } from '../lib/error-handler';
 import { OperationType } from '../types';
@@ -92,19 +94,8 @@ export function BatteryTab() {
   useEffect(() => {
     if (!currentUserUid) return;
 
-    // Fetch Devices
-    const devicesQuery = query(collection(db, 'batteryDevices'), where('userId', '==', currentUserUid));
-    const unsubDevices = onSnapshot(devicesQuery, (snapshot) => {
-      const fetched = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as BatteryDevice));
-      setDevices(fetched);
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'batteryDevices'));
-
-    // Fetch Replacements
-    const replaceQuery = query(collection(db, 'batteryReplacements'), where('userId', '==', currentUserUid));
-    const unsubReplace = onSnapshot(replaceQuery, (snapshot) => {
-      const fetched = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as BatteryReplacement));
-      setReplacements(fetched);
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'batteryReplacements'));
+    const unsubDevices = watchOwned<BatteryDevice>('batteryDevices', currentUserUid, setDevices);
+    const unsubReplace = watchOwned<BatteryReplacement>('batteryReplacements', currentUserUid, setReplacements);
 
     return () => {
       unsubDevices();

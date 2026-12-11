@@ -19,7 +19,8 @@ import {
   Sparkles
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { collection, doc, writeBatch, serverTimestamp, updateDoc, addDoc } from 'firebase/firestore';
+import { collection, doc, serverTimestamp } from 'firebase/firestore';
+import { writeBatch, updateDoc, addDoc } from '../services/firestoreMeter';
 import { db } from '../firebase';
 import { Vehicle, OperationType } from '../types';
 import { handleFirestoreError } from '../lib/error-handler';

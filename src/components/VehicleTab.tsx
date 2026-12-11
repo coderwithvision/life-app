@@ -48,7 +48,9 @@ import {
 } from '../types';
 import { expiryRing, TONE_COLORS } from '../utils/renewalRing';
 import { renewalsService } from '../services/renewalsService';
-import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, query, where, serverTimestamp } from 'firebase/firestore';
+import { watchOwned } from '../services/watch';
+import { addDoc, updateDoc, deleteDoc } from '../services/firestoreMeter';
 import { db, auth } from '../firebase';
 import { handleFirestoreError } from '../lib/error-handler';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -259,69 +261,15 @@ export function VehicleTab() {
       return;
     }
 
-    const unsub1 = onSnapshot(
-      query(collection(db, 'vehicle_tyre_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setTyreLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleTyrePressureLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_tyre_logs')
-    );
-    const unsub2 = onSnapshot(
-      query(collection(db, 'vehicle_pollution_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setPollutionLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehiclePollutionLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_pollution_logs')
-    );
-    const unsub3 = onSnapshot(
-      query(collection(db, 'vehicle_accessory_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setAccessoryLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleAccessoryLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_accessory_logs')
-    );
-    const unsub4 = onSnapshot(
-      query(collection(db, 'vehicle_parking_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setParkingLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleParkingLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_parking_logs')
-    );
-    const unsub5 = onSnapshot(
-      query(collection(db, 'vehicle_insurance_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setInsuranceLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleInsuranceRenewalLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_insurance_logs')
-    );
-    const unsub6 = onSnapshot(
-      query(collection(db, 'vehicle_roadside_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setRoadsideLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleRoadsideAssistanceLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_roadside_logs')
-    );
-    const unsub7 = onSnapshot(
-      query(collection(db, 'vehicle_service_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setServiceLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleServiceLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_service_logs')
-    );
-    const unsub8 = onSnapshot(
-      query(collection(db, 'vehicle_bodyshop_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setBodyShopLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleBodyShopLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_bodyshop_logs')
-    );
-    const unsub9 = onSnapshot(
-      query(collection(db, 'vehicle_fuel_logs'), where('userId', '==', currentUserUid), where('vehicleId', '==', selectedVehicleId)),
-      snap => {
-        setFuelLogs(snap.docs.map(d => ({ id: d.id, ...d.data() } as VehicleFuelLog)));
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'vehicle_fuel_logs')
-    );
+    const unsub1 = watchOwned<VehicleTyrePressureLog>('vehicle_tyre_logs', currentUserUid, setTyreLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub2 = watchOwned<VehiclePollutionLog>('vehicle_pollution_logs', currentUserUid, setPollutionLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub3 = watchOwned<VehicleAccessoryLog>('vehicle_accessory_logs', currentUserUid, setAccessoryLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub4 = watchOwned<VehicleParkingLog>('vehicle_parking_logs', currentUserUid, setParkingLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub5 = watchOwned<VehicleInsuranceRenewalLog>('vehicle_insurance_logs', currentUserUid, setInsuranceLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub6 = watchOwned<VehicleRoadsideAssistanceLog>('vehicle_roadside_logs', currentUserUid, setRoadsideLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub7 = watchOwned<VehicleServiceLog>('vehicle_service_logs', currentUserUid, setServiceLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub8 = watchOwned<VehicleBodyShopLog>('vehicle_bodyshop_logs', currentUserUid, setBodyShopLogs, { field: 'vehicleId', value: selectedVehicleId });
+    const unsub9 = watchOwned<VehicleFuelLog>('vehicle_fuel_logs', currentUserUid, setFuelLogs, { field: 'vehicleId', value: selectedVehicleId });
 
     return () => {
       unsub1(); unsub2(); unsub3(); unsub4(); unsub5(); unsub6(); unsub7(); unsub8(); unsub9();
@@ -465,19 +413,14 @@ export function VehicleTab() {
   useEffect(() => {
     if (!currentUserUid) return;
 
-    const q = query(collection(db, 'vehicles'), where('userId', '==', currentUserUid));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const fetched: Vehicle[] = [];
-      snapshot.forEach((docSnap) => {
-        fetched.push({ id: docSnap.id, ...docSnap.data() } as Vehicle);
-      });
+    const unsubscribe = watchOwned<Vehicle>('vehicles', currentUserUid, (fetched) => {
       setVehicles(fetched);
 
       // Auto-select first vehicle if none selected and vehicles exist
       if (fetched.length > 0 && (!selectedVehicleId || !fetched.some(v => v.id === selectedVehicleId))) {
         setSelectedVehicleId(fetched[0].id);
       }
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'vehicles'));
+    });
 
     return () => unsubscribe();
   }, [currentUserUid]);

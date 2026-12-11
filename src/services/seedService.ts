@@ -1,4 +1,5 @@
-import { collection, getDocs, setDoc, doc, query, where, addDoc } from 'firebase/firestore';
+import { collection, doc, query, where } from 'firebase/firestore';
+import { getDocs, setDoc, addDoc } from './firestoreMeter';
 import { db, auth } from '../firebase';
 import { Tag } from '../types';
 
@@ -35,4 +36,12 @@ export async function seedInitialData(userId: string) {
   if (seeded) {
     console.log('Initial tags seeded for user:', userId);
   }
+}
+
+const seeded = new Set<string>();
+/** Checks the default tags once per account per app start (the start-up effect can run more than once). */
+export function seedOnce(userId: string): void {
+  if (seeded.has(userId)) return;
+  seeded.add(userId);
+  seedInitialData(userId).catch(() => seeded.delete(userId));
 }

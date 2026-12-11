@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Fuel, Gauge, MapPin, X, Loader2 } from 'lucide-react';
-import { addDoc, collection, onSnapshot, query, serverTimestamp, where } from 'firebase/firestore';
+import { collection, query, serverTimestamp, where } from 'firebase/firestore';
+import { watchOwned } from '../services/watch';
+import { addDoc } from '../services/firestoreMeter';
 import { db } from '../firebase';
 import { handleFirestoreError } from '../lib/error-handler';
 import { OperationType } from '../types';
@@ -21,11 +23,7 @@ export function useVehicles(userId: string, enabled: boolean) {
   const [vehicleId, setVehicleIdState] = useState<string>(() => mem.get(LAST));
   useEffect(() => {
     if (!userId || !enabled) return;
-    return onSnapshot(
-      query(collection(db, 'vehicles'), where('userId', '==', userId)),
-      (snap) => setVehicles(snap.docs.map((d) => ({ id: d.id, ...d.data() } as Vehicle))),
-      (e) => handleFirestoreError(e, OperationType.LIST, 'vehicles'),
-    );
+    return watchOwned<Vehicle>('vehicles', userId, setVehicles);
   }, [userId, enabled]);
   const current = vehicles.find((v) => v.id === vehicleId) || vehicles[0];
   const setVehicleId = (id: string) => { setVehicleIdState(id); mem.set(LAST, id); };

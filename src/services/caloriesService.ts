@@ -1,15 +1,6 @@
-import {
-  collection,
-  addDoc,
-  updateDoc,
-  doc,
-  query,
-  where,
-  onSnapshot,
-  serverTimestamp,
-  deleteDoc,
-  Timestamp
-} from 'firebase/firestore';
+import { shareListener } from './sharedListener';
+import { collection, doc, query, where, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { addDoc, updateDoc, onSnapshot, deleteDoc } from './firestoreMeter';
 import { db, auth } from '../firebase';
 import { Meal, OperationType } from '../types';
 import { handleFirestoreError } from '../lib/error-handler';
@@ -53,7 +44,7 @@ function sanitizeData(data: any): any {
 }
 
 export const caloriesService = {
-  subscribeMeals: (userId: string, callback: (meals: Meal[]) => void) => {
+  subscribeMeals: (userId: string, callback: (meals: Meal[]) => void) => shareListener(`meals:${userId}`, (callback: (meals: Meal[]) => void) => {
     const q = query(
       collection(db, 'meals'),
       where('userId', '==', userId)
@@ -81,7 +72,7 @@ export const caloriesService = {
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'meals')
     );
-  },
+  }, callback),
 
   addMeal: async (meal: Omit<Meal, 'id' | 'createdAt' | 'userId'>) => {
     const userId = auth.currentUser?.uid;

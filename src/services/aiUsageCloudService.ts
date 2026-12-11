@@ -13,7 +13,8 @@
  * - Real-time onSnapshot listener ensures cross-device instantaneous sync.
  */
 
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { getDoc, setDoc, onSnapshot } from './firestoreMeter';
 import { db, auth } from '../firebase';
 import { AiUsageMetrics, AI_USAGE_EVENT_NAME } from '../utils/aiUsageTracker';
 

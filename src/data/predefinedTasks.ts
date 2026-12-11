@@ -1,4 +1,5 @@
-import { collection, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { collection, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { addDoc } from '../services/firestoreMeter';
 import { db } from '../firebase';
 import { metaService, routineService } from '../services/dataService';
 import { Task, TaskType, RecurrenceType, TaskPriority, Tag, Routine } from '../types';

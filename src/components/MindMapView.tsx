@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBackLayer } from '../utils/backNav';
-import { addDoc, collection, deleteDoc, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, query, serverTimestamp, where } from 'firebase/firestore';
+import { addDoc, deleteDoc, getDocs, updateDoc } from '../services/firestoreMeter';
 import {
   ArrowLeft, Check, ChevronDown, ChevronRight, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Settings2, Trash2, Undo2, X,
 } from 'lucide-react';

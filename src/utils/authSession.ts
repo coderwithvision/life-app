@@ -5,7 +5,8 @@
  * while maintaining seamless local persistence and real-time multi-device awareness.
  */
 
-import { doc, getDoc, setDoc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { getDoc, setDoc, onSnapshot, updateDoc } from '../services/firestoreMeter';
 import { db } from '../firebase';
 
 export interface StoredUserSession {
@@ -81,6 +82,14 @@ export function saveUserSession(user: {
  */
 export async function syncUserSessionToCloud(session: StoredUserSession): Promise<void> {
   if (!session.uid) return;
+  // This record is only a cloud copy of the login: once every 12 hours is plenty
+  // (it used to be written at every app start and every sign-in refresh).
+  const stampKey = `life.sessionSync.${session.uid}`;
+  try {
+    const last = Number(localStorage.getItem(stampKey) || 0);
+    if (Date.now() - last < 12 * 3600 * 1000) return;
+    localStorage.setItem(stampKey, String(Date.now()));
+  } catch { /* storage unavailable: just write */ }
   const docRef = doc(db, 'user_sessions', session.uid);
   await setDoc(docRef, {
     uid: session.uid,

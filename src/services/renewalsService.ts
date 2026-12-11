@@ -1,14 +1,6 @@
-import {
-  collection,
-  addDoc,
-  updateDoc,
-  doc,
-  query,
-  where,
-  onSnapshot,
-  serverTimestamp,
-  deleteDoc
-} from 'firebase/firestore';
+import { shareListener } from './sharedListener';
+import { collection, doc, query, where, serverTimestamp } from 'firebase/firestore';
+import { addDoc, updateDoc, onSnapshot, deleteDoc } from './firestoreMeter';
 import { db, auth } from '../firebase';
 import { Renewal, RenewalHistoryInstance, OperationType } from '../types';
 import { handleFirestoreError } from '../lib/error-handler';
@@ -101,7 +93,7 @@ async function purgeExpiredArchives(items: Renewal[]): Promise<void> {
 }
 
 export const renewalsService = {
-  subscribeRenewals: (userId: string, callback: (renewals: Renewal[]) => void) => {
+  subscribeRenewals: (userId: string, callback: (renewals: Renewal[]) => void) => shareListener(`renewals:${userId}`, (callback: (renewals: Renewal[]) => void) => {
     const q = query(
       collection(db, 'renewals'),
       where('userId', '==', userId)
@@ -127,7 +119,7 @@ export const renewalsService = {
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'renewals')
     );
-  },
+  }, callback),
 
   addRenewal: async (renewal: Omit<Renewal, 'id' | 'createdAt' | 'userId'>) => {
     const userId = auth.currentUser?.uid;

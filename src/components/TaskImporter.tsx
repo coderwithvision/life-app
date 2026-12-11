@@ -6,7 +6,8 @@ import {
   Plus, Trash2, ArrowRight, Play, ChevronRight, X
 } from 'lucide-react';
 import { auth, db } from '../firebase';
-import { collection, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { collection, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { addDoc } from '../services/firestoreMeter';
 import { taskService, routineService, metaService } from '../services/dataService';
 import CategoryImporter from './CategoryImporter';
 import { Task, TaskType, RecurrenceType, TaskPriority, Tag, Routine } from '../types';

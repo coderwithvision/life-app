@@ -15,6 +15,8 @@ import * as MM from '../src/utils/mindMap';
 import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
+import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
+import { shareListener, closeSharedListeners, sharedListenerCount } from '../src/services/sharedListener';
 import { bootPlan, buildOf, downloadUrls, planUpdate } from '../src/utils/liveUpdatePlan';
 import { ALL_SET_CHIPS, PALETTE_2D, PALETTE_3D } from '../src/utils/mathPalette';
 import { buildPlan, parseSheetDate, parseSheetNumber, matchVehicleId } from '../src/utils/sheetMigration';
@@ -974,9 +976,50 @@ async function backTests() {
   d(); base();
 }
 
+async function savingTests() {
+  eq('order save: nothing moved, nothing written', changedPositions(['a', 'b', 'c'], (id) => ({ a: 0, b: 1, c: 2 } as any)[id]), []);
+  eq('order save: only the swapped items are written', changedPositions(['b', 'a', 'c'], (id) => ({ a: 0, b: 1, c: 2 } as any)[id]), [{ id: 'b', index: 0 }, { id: 'a', index: 1 }]);
+  eq('order save: items never ordered before are written', changedPositions(['a', 'b'], () => undefined).length, 2);
+
+  // A drag fires the callback on every swap; the database must see one batch, after it settles, for changed items only.
+  const writes: string[] = [];
+  const items = (ids: string[]) => ids.map((id) => ({ id, order: ({ a: 0, b: 1, c: 2, d: 3 } as any)[id] }));
+  const w = (id: string, i: number) => writes.push(`${id}=${i}`);
+  scheduleOrderSave('t1', items(['b', 'a', 'c', 'd']), (x) => x.order, w, 20);
+  scheduleOrderSave('t1', items(['b', 'c', 'a', 'd']), (x) => x.order, w, 20);
+  scheduleOrderSave('t1', items(['c', 'b', 'a', 'd']), (x) => x.order, w, 20);
+  eq('order save: nothing is written while the drag is going on', writes, []);
+  await new Promise((r) => setTimeout(r, 60));
+  eq('order save: one write per item whose place changed', writes.slice().sort(), ['a=2', 'c=0']);
+  writes.length = 0;
+  scheduleOrderSave('t1', items(['c', 'b', 'a', 'd']), (x) => x.order, w, 20);
+  await new Promise((r) => setTimeout(r, 60));
+  eq('order save: saving the same order again writes nothing', writes, []);
+
+  // One live listener shared by every screen.
+  let started = 0, stopped = 0, push: (v: number) => void = () => {};
+  const start = (emit: (v: number) => void) => { started++; push = emit; return () => { stopped++; }; };
+  const got1: number[] = [], got2: number[] = [];
+  const u1 = shareListener('k', start, (v) => got1.push(v));
+  push(1);
+  const u2 = shareListener('k', start, (v) => got2.push(v));
+  eq('shared listener: a second screen reuses the open listener', started, 1);
+  eq('shared listener: a late screen gets the latest data at once', got2, [1]);
+  push(2);
+  eq('shared listener: both screens see updates', [got1, got2], [[1, 2], [1, 2]]);
+  u1(); u2();
+  eq('shared listener: stays open after the last screen leaves', stopped, 0);
+  const u3 = shareListener('k', start, (v) => got1.push(v));
+  eq('shared listener: coming back reuses it with no new read', [started, got1.slice(-1)], [1, [2]]);
+  u3();
+  closeSharedListeners();
+  eq('shared listener: sign-out closes everything', [stopped, sharedListenerCount()], [1, 0]);
+}
+
 aiTests()
   .then(workerTests)
   .then(backTests)
+  .then(savingTests)
   .catch((e) => { failed++; console.log('FAIL ai tests crashed:', e?.message || e); })
   .finally(() => {
     console.log(failed ? `\n${failed} FAILED, ${passed} passed` : `\nAll ${passed} checks passed`);

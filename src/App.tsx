@@ -83,6 +83,7 @@ import MindMapView from './components/MindMapView';
 const MathLab = lazy(() => import('./components/MathLab'));
 import { signOut } from 'firebase/auth';
 import UpdateStatus from './components/UpdateStatus';
+import UsageMeter from './components/UsageMeter';
 import { auth } from './firebase';
 import { appSignOut } from './lib/nativeAuth';
 import { DeleteAccountModal } from './components/DeleteAccountModal';
@@ -126,7 +127,9 @@ import {
   YAxis,
   CartesianGrid
 } from 'recharts';
-import { seedInitialData } from './services/seedService';
+import { seedOnce } from './services/seedService';
+import { scheduleOrderSave } from './utils/orderWrites';
+import { closeSharedListeners } from './services/sharedListener';
 import { importPredefinedTasks, PREDEFINED_TASKS_COMPACT } from './data/predefinedTasks';
 
 const DynamicIcon = ({ name, className, size = 16, color }: { name: string, className?: string, size?: number, color?: string }) => {
@@ -916,6 +919,8 @@ const groupOf = (tab: Tab): GroupId => {
 const TAB_TITLES: Partial<Record<Tab, string>> = { today: 'Today', more: 'More', tasks: 'Tasks', routines: 'Routines', analytics: 'Growth', expenses: 'Finance', credit: 'Calculators', renewals: 'Renewals', calories: 'Nutrition', vehicle: 'Vehicle', inventory: 'Inventory', battery: 'Battery', lists: 'Lists', mindmap: 'Mind map', mathlab: 'Math lab', vault: 'Tasks' };
 type TimeRange = 'today' | 'yesterday' | 'week' | 'month' | 'year' | 'custom';
 
+const tagFixTried = new Set<string>();
+
 export default function App() {
   // Check localStorage first on load or refresh: if active session exists, bypass login screen immediately
   const [user, setUser] = useState<any>(() => auth.currentUser || getStoredUserSession());
@@ -1088,6 +1093,7 @@ export default function App() {
     };
 
     const handleSessionCleared = () => {
+      closeSharedListeners();
       setUser(null);
     };
 
@@ -1122,9 +1128,10 @@ export default function App() {
     };
   }, []);
 
+  const uid = user?.uid;
   useEffect(() => {
-    if (user) {
-      seedInitialData(user.uid);
+    if (user && uid) {
+      seedOnce(uid);
       const unsubTasks = taskService.subscribeTasks(user.uid, setTasks);
       const unsubTx = financeService.subscribeTransactions(user.uid, (txs) => {
         setTransactions(txs.filter(t => t.type === 'income' || t.type === 'expense' || (t.amount > 0)));
@@ -1172,7 +1179,7 @@ export default function App() {
         unsubProjects();
       };
     }
-  }, [user]);
+  }, [uid]);
 
   useEffect(() => {
     if (user && tags.length > 0) {
@@ -1192,7 +1199,12 @@ export default function App() {
       };
 
       tags.forEach(async (tag) => {
+        // Each tag is fixed at most once per app start; before, every tag change re-ran the fix for all tags.
+        if (tagFixTried.has(tag.id)) return;
         const expected = defaultTagMap[tag.name];
+        const generic = !tag.icon || tag.icon === 'Tag' || tag.icon === 'tag';
+        if (!(expected && (tag.icon !== expected.icon || tag.color !== expected.color)) && !generic) return;
+        tagFixTried.add(tag.id);
         if (expected && (tag.icon !== expected.icon || tag.color !== expected.color)) {
           console.log(`Auto-migrating tag ${tag.name} to themed icon/color`);
           try {
@@ -1215,7 +1227,7 @@ export default function App() {
         }
       });
     }
-  }, [tags, user]);
+  }, [tags, uid]);
 
   if (initializing) {
     return (
@@ -1556,11 +1568,7 @@ export default function App() {
                   onEditGoal={setEditingGoal}
                   onEditProject={setEditingProject}
                   onEditRoutine={setEditingRoutine}
-                  refreshMeta={() => {
-                    metaService.getGoals(user.uid).then(setGoals);
-                    metaService.getProjects(user.uid).then(setProjects);
-                    routineService.subscribeRoutines(user.uid, setRoutines);
-                  }}
+                  refreshMeta={() => { /* goals, projects and routines are live lists already: nothing to re-read */ }}
                   periodStart={periodStart}
                   periodEnd={periodEnd}
                   onOpenVault={() => setTaskSubspace('vault')}
@@ -1756,11 +1764,7 @@ export default function App() {
             routines={routines}
             goals={goals} 
             onClose={() => { setShowTaskForm(false); setEditingTask(null); setTaskPrefill(null); }} 
-            refreshMeta={() => {
-              metaService.getGoals(user.uid).then(setGoals);
-              metaService.getProjects(user.uid).then(setProjects);
-              routineService.subscribeRoutines(user.uid, setRoutines);
-            }}
+            refreshMeta={() => { /* goals, projects and routines are live lists already: nothing to re-read */ }}
           />
         )}
         {(showTxForm || editingTx) && (
@@ -1771,18 +1775,14 @@ export default function App() {
             goals={goals}
             settings={settings}
             onClose={() => { setShowTxForm(false); setEditingTx(null); }} 
-            refreshMeta={() => {
-              metaService.getGoals(user.uid).then(setGoals);
-              metaService.getProjects(user.uid).then(setProjects);
-              routineService.subscribeRoutines(user.uid, setRoutines);
-            }}
+            refreshMeta={() => { /* goals, projects and routines are live lists already: nothing to re-read */ }}
           />
         )}
         {editingGoal && (
            <GoalForm
              goal={editingGoal}
              onClose={() => setEditingGoal(null)}
-             onSave={() => metaService.getGoals(user.uid).then(setGoals)}
+             onSave={() => { /* live list */ }}
            />
         )}
         {editingProject && (
@@ -1790,18 +1790,15 @@ export default function App() {
              project={editingProject}
              goals={goals}
              onClose={() => setEditingProject(null)}
-             onSave={() => metaService.getProjects(user.uid).then(setProjects)}
-             refreshMeta={() => {
-               metaService.getGoals(user.uid).then(setGoals);
-               metaService.getProjects(user.uid).then(setProjects);
-             }}
+             onSave={() => { /* live list */ }}
+             refreshMeta={() => { /* live lists */ }}
            />
         )}
         {(showRoutineModal || editingRoutine) && (
            <RoutineModal
              routine={editingRoutine || undefined}
              onClose={() => { setShowRoutineModal(false); setEditingRoutine(null); }}
-             onSave={() => routineService.subscribeRoutines(user.uid, setRoutines)}
+             onSave={() => { /* routines are a live list already */ }}
            />
         )}
         {settings.hasConfiguredFeatures === false && (
@@ -2386,7 +2383,7 @@ const AnalyticsView = React.memo(function AnalyticsView({ tasks, transactions, t
           )}
           <Reorder.Group axis="y" values={goals} onReorder={(newGoals) => {
              onGoalsReorder(newGoals);
-             newGoals.forEach((g, i) => metaService.updateGoal(g.id, { order: i } as any));
+             scheduleOrderSave('goals', newGoals, (g: any) => g.order, (id, i) => metaService.updateGoal(id, { order: i } as any));
           }} className="space-y-1.5 relative z-10 list-none">
             {goals.map(g => {
               const stats = tasks.filter(t => t.goalId === g.id || (t.projectId && projects.find(p => p.id === t.projectId)?.goalId === g.id)).reduce((acc, t) => {
@@ -2462,7 +2459,7 @@ const AnalyticsView = React.memo(function AnalyticsView({ tasks, transactions, t
           )}
           <Reorder.Group axis="y" values={projects} onReorder={(newProjects) => {
             onProjectsReorder(newProjects);
-            newProjects.forEach((p, i) => metaService.updateProject(p.id, { order: i } as any));
+            scheduleOrderSave('projects', newProjects, (p: any) => p.order, (id, i) => metaService.updateProject(id, { order: i } as any));
           }} className="space-y-1.5 relative z-10 list-none">
             {projects.map(p => {
               const stats = tasks.filter(t => t.projectId === p.id).reduce((acc, t) => {
@@ -2528,7 +2525,7 @@ const AnalyticsView = React.memo(function AnalyticsView({ tasks, transactions, t
           )}
           <Reorder.Group axis="y" values={routines} onReorder={(newRoutines) => {
             onRoutinesReorder(newRoutines);
-            newRoutines.forEach((r, i) => routineService.updateRoutine(r.id, { order: i } as any));
+            scheduleOrderSave('routines', newRoutines, (r: any) => r.order, (id, i) => routineService.updateRoutine(id, { order: i } as any));
           }} className="space-y-1.5 relative z-10 list-none">
             {routines.map(r => {
               const stats = tasks.filter(t => t.routineId === r.id).reduce((acc, t) => {
@@ -4166,9 +4163,7 @@ const TasksView = React.memo(function TasksView({
   }, [sortedPending]);
 
   const handleDragEnd = async () => {
-    localSortedTasks.forEach((t, i) => {
-      taskService.updateTask(t.id, { customOrder: i });
-    });
+    scheduleOrderSave('tasks', localSortedTasks, (t) => t.customOrder, (id, i) => taskService.updateTask(id, { customOrder: i }));
   };
 
   const [showGoalForm, setShowGoalForm] = useState(false);
@@ -5849,6 +5844,7 @@ function SettingsModal({
                     <p className="text-[11px] font-medium text-slate-400 truncate">{auth.currentUser?.email || getStoredUserSession()?.email}</p>
                   </div>
                 </div>
+                <UsageMeter />
                 <UpdateStatus />
                 <button 
                   onClick={() => {

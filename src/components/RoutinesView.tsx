@@ -342,11 +342,14 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
         const calcMins = Math.round(startMins + (i + 1) * intervalMinutes);
         const formattedTarget = minutesTo12Hour(calcMins);
 
-        await taskService.updateTask(task.id, {
-          targetTime: formattedTarget,
-          targetTimeMinutes: calcMins,
-          routineOrder: i
-        });
+        // Only tasks whose schedule really changes are written.
+        if (task.targetTime !== formattedTarget || task.targetTimeMinutes !== calcMins || task.routineOrder !== i) {
+          await taskService.updateTask(task.id, {
+            targetTime: formattedTarget,
+            targetTimeMinutes: calcMins,
+            routineOrder: i
+          });
+        }
 
         updatedTasks.push({
           ...task,
@@ -403,11 +406,14 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
         const calcMins = Math.round(startMins + (i + 1) * intervalMinutes);
         const formattedTarget = minutesTo12Hour(calcMins);
 
-        await taskService.updateTask(task.id, {
-          targetTime: formattedTarget,
-          targetTimeMinutes: calcMins,
-          routineOrder: i
-        });
+        // Only tasks whose schedule really changes are written.
+        if (task.targetTime !== formattedTarget || task.targetTimeMinutes !== calcMins || task.routineOrder !== i) {
+          await taskService.updateTask(task.id, {
+            targetTime: formattedTarget,
+            targetTimeMinutes: calcMins,
+            routineOrder: i
+          });
+        }
 
         updatedTasks.push({
           ...task,

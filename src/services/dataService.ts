@@ -1,19 +1,6 @@
-import { 
-  collection, 
-  addDoc, 
-  updateDoc, 
-  doc, 
-  query, 
-  where, 
-  onSnapshot, 
-  serverTimestamp,
-  getDocs,
-  getDoc,
-  setDoc,
-  Timestamp,
-  orderBy,
-  deleteDoc
-} from 'firebase/firestore';
+import { shareListener } from './sharedListener';
+import { collection, doc, query, where, serverTimestamp, Timestamp, orderBy } from 'firebase/firestore';
+import { addDoc, updateDoc, onSnapshot, getDocs, getDoc, setDoc, deleteDoc } from './firestoreMeter';
 import { db, auth } from '../firebase';
 import { Task, TaskType, Project, Routine, Goal, Transaction, Tag, OperationType, UserSettings, TaskPriority, UserList, RecurrenceType } from '../types';
 import { handleFirestoreError } from '../lib/error-handler';
@@ -129,7 +116,7 @@ const isDailyTask = (t: Task): boolean => {
 };
 
 export const taskService = {
-  subscribeTasks: (userId: string, callback: (tasks: Task[]) => void) => {
+  subscribeTasks: (userId: string, callback: (tasks: Task[]) => void) => shareListener(`tasks:${userId}`, (callback: (tasks: Task[]) => void) => {
     const q = query(
       collection(db, 'tasks'), 
       where('userId', '==', userId)
@@ -148,7 +135,7 @@ export const taskService = {
       });
       callback(tasks);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'tasks'));
-  },
+  }, callback),
 
   addTask: async (task: Omit<Task, 'id' | 'createdAt' | 'userId' | 'status'>) => {
     const userId = auth.currentUser?.uid;
@@ -344,7 +331,7 @@ export const taskService = {
 };
 
 export const routineService = {
-  subscribeRoutines: (userId: string, callback: (routines: Routine[]) => void) => {
+  subscribeRoutines: (userId: string, callback: (routines: Routine[]) => void) => shareListener(`routines:${userId}`, (callback: (routines: Routine[]) => void) => {
     const q = query(
       collection(db, 'routines'), 
       where('userId', '==', userId),
@@ -362,7 +349,7 @@ export const routineService = {
         });
       callback(routines);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'routines'));
-  },
+  }, callback),
 
   addRoutine: async (routine: Omit<Routine, 'id' | 'createdAt' | 'userId'>) => {
     const userId = auth.currentUser?.uid;
@@ -399,7 +386,7 @@ export const routineService = {
 };
 
 export const financeService = {
-  subscribeTransactions: (userId: string, callback: (txs: Transaction[]) => void) => {
+  subscribeTransactions: (userId: string, callback: (txs: Transaction[]) => void) => shareListener(`transactions:${userId}`, (callback: (txs: Transaction[]) => void) => {
     const q = query(
       collection(db, 'transactions'), 
       where('userId', '==', userId)
@@ -408,7 +395,7 @@ export const financeService = {
       const txs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Transaction));
       callback(txs);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'transactions'));
-  },
+  }, callback),
 
   addTransaction: async (tx: Omit<Transaction, 'id' | 'userId'>) => {
     const userId = auth.currentUser?.uid;
@@ -445,7 +432,7 @@ export const financeService = {
 };
 
 export const metaService = {
-  subscribeTags: (callback: (tags: Tag[]) => void) => {
+  subscribeTags: (callback: (tags: Tag[]) => void) => shareListener(`tags:${auth.currentUser?.uid || "global"}`, (callback: (tags: Tag[]) => void) => {
     const userId = auth.currentUser?.uid;
     const q = userId 
       ? query(collection(db, 'tags'), where('userId', 'in', [userId, 'global']))
@@ -455,7 +442,7 @@ export const metaService = {
       const tags = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Tag));
       callback(tags);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'tags'));
-  },
+  }, callback),
 
   addTag: async (name: string, color: string, icon?: string) => {
     const userId = auth.currentUser?.uid;
@@ -576,7 +563,7 @@ export const metaService = {
       });
   },
 
-  subscribeGoals: (userId: string, callback: (goals: Goal[]) => void) => {
+  subscribeGoals: (userId: string, callback: (goals: Goal[]) => void) => shareListener(`goals:${userId}`, (callback: (goals: Goal[]) => void) => {
     const q = query(collection(db, 'goals'), where('userId', '==', userId));
     return onSnapshot(q, (snap) => {
       const goalsList = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Goal))
@@ -592,7 +579,7 @@ export const metaService = {
     }, (error) => {
       handleFirestoreError(error, OperationType.GET, 'goals');
     });
-  },
+  }, callback),
 
   getProjects: async (userId: string) => {
     const q = query(collection(db, 'projects'), where('userId', '==', userId));
@@ -608,7 +595,7 @@ export const metaService = {
       });
   },
 
-  subscribeProjects: (userId: string, callback: (projects: Project[]) => void) => {
+  subscribeProjects: (userId: string, callback: (projects: Project[]) => void) => shareListener(`projects:${userId}`, (callback: (projects: Project[]) => void) => {
     const q = query(collection(db, 'projects'), where('userId', '==', userId));
     return onSnapshot(q, (snap) => {
       const projectsList = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Project))
@@ -624,7 +611,7 @@ export const metaService = {
     }, (error) => {
       handleFirestoreError(error, OperationType.GET, 'projects');
     });
-  }
+  }, callback)
 };
 
 export const settingsService = {
@@ -643,7 +630,7 @@ export const settingsService = {
 };
 
 export const listService = {
-  subscribeLists: (userId: string, callback: (lists: UserList[]) => void) => {
+  subscribeLists: (userId: string, callback: (lists: UserList[]) => void) => shareListener(`lists:${userId}`, (callback: (lists: UserList[]) => void) => {
     const q = query(collection(db, 'lists'), where('userId', '==', userId));
     return onSnapshot(q, (snapshot) => {
       const lists = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as UserList))
@@ -654,7 +641,7 @@ export const listService = {
         });
       callback(lists);
     }, (error) => handleFirestoreError(error, OperationType.LIST, 'lists'));
-  },
+  }, callback),
 
   addList: async (title: string) => {
     const userId = auth.currentUser?.uid;

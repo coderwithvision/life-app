@@ -31,7 +31,9 @@ import {
   X
 } from 'lucide-react';
 import { InventoryItem, InventoryUser } from '../types';
-import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, query, where, serverTimestamp } from 'firebase/firestore';
+import { watchOwned } from '../services/watch';
+import { addDoc, updateDoc, deleteDoc } from '../services/firestoreMeter';
 import { db, auth } from '../firebase';
 import { handleFirestoreError } from '../lib/error-handler';
 import { OperationType } from '../types';
@@ -126,19 +128,8 @@ export function InventoryTab() {
   useEffect(() => {
     if (!currentUserUid) return;
 
-    // Fetch Inventory Items
-    const itemsQuery = query(collection(db, 'inventoryItems'), where('userId', '==', currentUserUid));
-    const unsubscribeItems = onSnapshot(itemsQuery, (snapshot) => {
-      const fetched = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as InventoryItem));
-      setItems(fetched);
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'inventoryItems'));
-
-    // Fetch Inventory Users
-    const usersQuery = query(collection(db, 'inventoryUsers'), where('userId', '==', currentUserUid));
-    const unsubscribeUsers = onSnapshot(usersQuery, (snapshot) => {
-      const fetched = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as InventoryUser));
-      setUsers(fetched);
-    }, (error) => handleFirestoreError(error, OperationType.LIST, 'inventoryUsers'));
+    const unsubscribeItems = watchOwned<InventoryItem>('inventoryItems', currentUserUid, setItems);
+    const unsubscribeUsers = watchOwned<InventoryUser>('inventoryUsers', currentUserUid, setUsers);
 
     return () => {
       unsubscribeItems();

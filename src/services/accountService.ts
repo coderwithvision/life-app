@@ -1,4 +1,5 @@
-import { collection, deleteDoc, doc, getDocs, limit, query, where, writeBatch } from 'firebase/firestore';
+import { collection, doc, limit, query, where } from 'firebase/firestore';
+import { deleteDoc, getDocs, writeBatch } from './firestoreMeter';
 import { deleteUser } from 'firebase/auth';
 import { auth, db } from '../firebase';
 import { reauthenticateCurrentUser } from '../lib/nativeAuth';

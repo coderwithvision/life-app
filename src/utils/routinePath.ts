@@ -20,10 +20,32 @@ export function mapHeight(count: number): number {
   return TOP_PAD + Math.max(0, count) * STEP_Y + 20;
 }
 
-/** Smooth S-curve between two nodes. */
-export function segmentPath(a: { x: number; y: number }, b: { x: number; y: number }): string {
-  const my = (a.y + b.y) / 2;
-  return `M ${a.x} ${a.y} C ${a.x} ${my}, ${b.x} ${my}, ${b.x} ${b.y}`;
+export interface Pt { x: number; y: number }
+
+/**
+ * Control points of the trail between node i and the next. The bow alternates left/right so that the trail
+ * swings through every node on the same slant it arrives with (no kinks), and winds from side to side.
+ */
+export function segmentControls(a: Pt, b: Pt, i: number): [Pt, Pt] {
+  const dy = b.y - a.y;
+  const sign = i % 2 === 0 ? 1 : -1;
+  const bow = 70;
+  return [{ x: a.x + sign * bow, y: a.y + 0.4 * dy }, { x: b.x + sign * bow, y: b.y - 0.4 * dy }];
+}
+
+export function segmentPath(a: Pt, b: Pt, i = 0): string {
+  const [c1, c2] = segmentControls(a, b, i);
+  return `M ${a.x} ${a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${b.x} ${b.y}`;
+}
+
+/** Point on the trail between node i and the next, t from 0 to 1. */
+export function trailPoint(a: Pt, b: Pt, i: number, t: number): Pt {
+  const [c1, c2] = segmentControls(a, b, i);
+  const u = 1 - t;
+  return {
+    x: u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
+    y: u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y,
+  };
 }
 
 /** 0-3 stars: all three only when everything is done. */

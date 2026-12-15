@@ -16,7 +16,7 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
-import { pathNodes, mapHeight, segmentPath, starsFor, MAP_W } from '../src/utils/routinePath';
+import { pathNodes, mapHeight, segmentPath, segmentControls, trailPoint, starsFor, MAP_W } from '../src/utils/routinePath';
 import { parseStamp, fmtDay, dayKey as vehDayKey } from '../src/utils/vehicleDates';
 import { fuelSummary, serviceStatus, costSummary, tyreTrend, currentOdometer, daysLeft, vehicleLife, mileageLinks, parkingLabel, pearson, costPie } from '../src/utils/vehicleStats';
 import { buildLinked, entriesOf, linkedRenewalId, isLinkedRenewal } from '../src/utils/linkedRenewals';
@@ -992,7 +992,21 @@ function vehicleTests() {
   eq('route map: nodes stay on the map with room for labels', nodes.every((n) => n.x >= 80 && n.x <= MAP_W - 80), true);
   eq('route map: labels face the roomier side', nodes.every((n) => n.labelLeft === (n.x > MAP_W / 2)), true);
   eq('route map: finish chest fits', mapHeight(6) > nodes[5].y + 40, true);
-  eq('route map: curve starts and ends on its nodes', segmentPath({ x: 10, y: 0 }, { x: 50, y: 100 }), 'M 10 0 C 10 50, 50 50, 50 100');
+  eq('route map: curve starts and ends on its nodes', segmentPath({ x: 10, y: 0 }, { x: 50, y: 100 }, 0).replace(/\.\d+/g, ''), 'M 10 0 C 80 40, 120 60, 50 100');
+  {
+    let inside = true, smooth = true;
+    const big = pathNodes(9);
+    for (let i = 0; i < big.length - 1; i++) {
+      for (let k = 0; k <= 20; k++) { const p = trailPoint(big[i], big[i + 1], i, k / 20); if (p.x < 20 || p.x > MAP_W - 20) inside = false; }
+      if (i > 0) { // same slant leaving a node as arriving at it
+        const [, cIn] = segmentControls(big[i - 1], big[i], i - 1); const [cOut] = segmentControls(big[i], big[i + 1], i);
+        const inV = { x: big[i].x - cIn.x, y: big[i].y - cIn.y }, outV = { x: cOut.x - big[i].x, y: cOut.y - big[i].y };
+        if (Math.abs(inV.x * outV.y - inV.y * outV.x) / (Math.hypot(inV.x, inV.y) * Math.hypot(outV.x, outV.y)) > 0.05) smooth = false;
+      }
+    }
+    eq('route map: the winding trail stays inside the map', inside, true);
+    eq('route map: no kinks at the rounds', smooth, true);
+  }
   eq('route map: stars', [starsFor(0, 4), starsFor(1, 4), starsFor(3, 4), starsFor(4, 4), starsFor(0, 0)], [0, 1, 2, 3, 0]);
   const d = parseStamp('11/12/2026, 3:05:00 pm')!;
   eq('vehicle date: locale text (day first, pm) is read', [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()], [2026, 11, 11, 15, 5]);

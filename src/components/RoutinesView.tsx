@@ -29,7 +29,6 @@ import { success, tap } from '../utils/haptics';
 import { dayKey, isDailyHabit } from '../utils/todayLogic';
 import { MAP_W, pathNodes, mapHeight, segmentPath, starsFor } from '../utils/routinePath';
 import { useBackLayer } from '../utils/backNav';
-import { motion, AnimatePresence } from 'motion/react';
 
 /** Done today? A daily habit counts through its history (the same record Today and Tasks > Daily use); anything else through its status. */
 const doneToday = (t: Task, now = new Date()): boolean =>
@@ -208,6 +207,70 @@ const CANDY_THEMES = [
     icon: Trophy
   }
 ];
+
+
+/** A day in one picture: dawn and a sun at the top, clouds and hills through the middle, dusk, moon and stars at the bottom. */
+const rnd = (i: number, salt: number) => { const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+const Backdrop: React.FC<{ h: number }> = React.memo(({ h }) => {
+  const clouds = Array.from({ length: Math.max(3, Math.round(h / 230)) }, (_, i) => ({
+    x: 30 + rnd(i, 1) * 300, y: 70 + (i / Math.max(1, Math.round(h / 230))) * h * 0.42 + rnd(i, 2) * 40, s: 0.7 + rnd(i, 3) * 0.7, d: 16 + rnd(i, 4) * 14,
+  }));
+  const hills = Array.from({ length: Math.max(4, Math.round(h / 150)) }, (_, i) => {
+    const f = 0.12 + (i / Math.max(4, Math.round(h / 150))) * 0.62;
+    const left = i % 2 === 0;
+    return { x: left ? -10 + rnd(i, 5) * 30 : 370 - rnd(i, 5) * 30, y: f * h, rx: 70 + rnd(i, 6) * 40, ry: 26 + rnd(i, 7) * 18, hue: 150 + f * 150, f };
+  });
+  const stars = Array.from({ length: Math.round(h / 12) }, (_, i) => ({ x: rnd(i, 8) * 360, y: h * (0.62 + rnd(i, 9) * 0.38), r: 0.7 + rnd(i, 10) * 1.4, d: 1.6 + rnd(i, 11) * 2.4 }));
+  const birds = [0, 1, 2].map(i => ({ x: 60 + i * 34, y: 52 + (i % 2) * 14 + i * 6 }));
+  return (
+    <g>
+      <defs>
+        <linearGradient id="rv-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fed7aa" /><stop offset=".14" stopColor="#bae6fd" /><stop offset=".38" stopColor="#bfdbfe" />
+          <stop offset=".58" stopColor="#c4b5fd" /><stop offset=".78" stopColor="#6d28d9" /><stop offset="1" stopColor="#1e1b4b" />
+        </linearGradient>
+        <radialGradient id="rv-sun"><stop offset="0" stopColor="#fff7ad" /><stop offset=".45" stopColor="#fde047" stopOpacity=".9" /><stop offset="1" stopColor="#fb923c" stopOpacity="0" /></radialGradient>
+        <mask id="rv-moon"><rect width="360" height={h} fill="#fff" /><circle cx="292" cy={h - 150} r="17" fill="#000" /></mask>
+      </defs>
+      <rect width="360" height={h} fill="url(#rv-sky)" />
+      <circle cx="292" cy="62" r="64" fill="url(#rv-sun)" />
+      <circle cx="292" cy="62" r="22" fill="#fef08a" />
+
+      {birds.map((b, i) => (
+        <path key={`b${i}`} d={`M ${b.x} ${b.y} q 5 -6 10 0 q 5 -6 10 0`} fill="none" stroke="#475569" strokeWidth="1.6" strokeLinecap="round" opacity=".6">
+          <animateTransform attributeName="transform" type="translate" values="0 0; 22 -5; 0 0" dur={`${7 + i}s`} repeatCount="indefinite" />
+        </path>
+      ))}
+
+      {clouds.map((c, i) => (
+        <g key={`c${i}`} transform={`translate(${c.x} ${c.y}) scale(${c.s})`} opacity=".85">
+          <g>
+            <ellipse cx="0" cy="0" rx="30" ry="11" fill="#fff" /><ellipse cx="-14" cy="-8" rx="15" ry="11" fill="#fff" /><ellipse cx="9" cy="-11" rx="17" ry="13" fill="#fff" />
+            <animateTransform attributeName="transform" type="translate" values="-14 0; 14 0; -14 0" dur={`${c.d}s`} repeatCount="indefinite" />
+          </g>
+        </g>
+      ))}
+
+      {hills.map((hl, i) => (
+        <g key={`h${i}`}>
+          <ellipse cx={hl.x} cy={hl.y} rx={hl.rx} ry={hl.ry} fill={`hsl(${hl.hue} 45% ${hl.f > 0.55 ? 30 : 62}%)`} opacity=".75" />
+          {[0, 1, 2].map(k => {
+            const tx = hl.x + (hl.x < 180 ? 1 : -1) * (30 + k * 22), ty = hl.y - hl.ry * (0.55 - k * 0.1) ;
+            return <path key={k} d={`M ${tx} ${ty - 16} l 7 16 h -14 z M ${tx} ${ty - 24} l 6 14 h -12 z`} fill={`hsl(${hl.hue + 10} 50% ${hl.f > 0.55 ? 22 : 40}%)`} opacity=".85" />;
+          })}
+        </g>
+      ))}
+
+      {stars.map((st, i) => (
+        <circle key={`s${i}`} cx={st.x} cy={st.y} r={st.r} fill="#fff">
+          <animate attributeName="opacity" values=".2;1;.2" dur={`${st.d}s`} begin={`${(i % 7) * 0.4}s`} repeatCount="indefinite" />
+        </circle>
+      ))}
+      <circle cx="285" cy={h - 150} r="19" fill="#fef9c3" mask="url(#rv-moon)" />
+    </g>
+  );
+});
 
 const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   routines,
@@ -464,7 +527,10 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   const nextUp = pendingAll.find(p => getTaskTargetMinutes(p.t) >= nowMins - 15) || pendingAll[0] || null;
   const inWindow = stats.find(x => x.routine.startTime && x.routine.endTime &&
     nowMins >= timeToMinutes(x.routine.startTime) && nowMins <= timeToMinutes(x.routine.endTime) && x.done < x.total);
-  const selected = stats.find(x => x.routine.id === selectedId) || null;
+  // The sheet keeps its content while it slides away (mountedId lags selectedId by the length of the animation).
+  const [mountedId, setMountedId] = useState<string | null>(null);
+  const [sheetShown, setSheetShown] = useState(false);
+  const selected = stats.find(x => x.routine.id === mountedId) || null;
   const current = inWindow || stats.find(x => x.done < x.total) || null;
   const nodes = pathNodes(stats.length + 1); // the last one is the finish chest
   const finish = nodes[nodes.length - 1];
@@ -476,7 +542,17 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   const ringSize = 64, ringR = 27, ringC = 2 * Math.PI * ringR;
   const allPct = totalAll === 0 ? 0 : doneAll / totalAll;
 
-  useBackLayer(!!selected, () => setSelectedId(null));
+  useBackLayer(!!selectedId, () => setSelectedId(null));
+  useEffect(() => {
+    if (selectedId) {
+      setMountedId(selectedId);
+      const f = requestAnimationFrame(() => requestAnimationFrame(() => setSheetShown(true)));
+      return () => cancelAnimationFrame(f);
+    }
+    setSheetShown(false);
+    const t = setTimeout(() => setMountedId(null), 320);
+    return () => clearTimeout(t);
+  }, [selectedId]);
   // Bring the round you are on into view, once per day-list.
   useEffect(() => {
     const key = current?.routine.id || '';
@@ -537,22 +613,16 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
           )}
 
           {/* Level map: each routine is a round on a winding path, in order of time of day */}
-          <div className="relative rounded-3xl overflow-hidden shadow-sm border border-indigo-100 bg-gradient-to-b from-sky-100 via-indigo-100 to-fuchsia-100">
+          <div className="relative rounded-3xl overflow-hidden shadow-sm border border-indigo-200/60">
             <div className="relative w-full" style={{ aspectRatio: `${MAP_W} / ${mapH}` }}>
-              <svg viewBox={`0 0 ${MAP_W} ${mapH}`} className="absolute inset-0 w-full h-full" aria-hidden>
-                {/* soft scenery */}
-                {nodes.map((n, i) => (
-                  <g key={`d${i}`} opacity=".55">
-                    <circle cx={n.labelLeft ? 40 : MAP_W - 40} cy={n.y - 46} r={9 + (i % 3) * 4} fill="#fff" />
-                    <circle cx={n.labelLeft ? 62 : MAP_W - 62} cy={n.y + 40} r={5 + (i % 2) * 3} fill="#fff" />
-                  </g>
-                ))}
+              <svg viewBox={`0 0 ${MAP_W} ${mapH}`} className="absolute inset-0 w-full h-full" aria-hidden preserveAspectRatio="none">
+                <Backdrop h={mapH} />
                 {/* the trail */}
                 {nodes.slice(0, -1).map((n, i) => (
-                  <path key={`t${i}`} d={segmentPath(n, nodes[i + 1])} fill="none" stroke="#fff" strokeWidth="22" strokeLinecap="round" opacity=".9" />
+                  <path key={`t${i}`} d={segmentPath(n, nodes[i + 1], i)} fill="none" stroke="#fff" strokeWidth="22" strokeLinecap="round" opacity=".9" />
                 ))}
                 {nodes.slice(0, -1).map((n, i) => (
-                  <path key={`p${i}`} d={segmentPath(n, nodes[i + 1])} fill="none"
+                  <path key={`p${i}`} d={segmentPath(n, nodes[i + 1], i)} fill="none"
                     stroke={stats[i] && stats[i].total > 0 && stats[i].done === stats[i].total ? '#34d399' : '#c7d2fe'}
                     strokeWidth="9" strokeLinecap="round" strokeDasharray={stats[i] && stats[i].done === stats[i].total ? undefined : '2 14'} />
                 ))}
@@ -619,21 +689,17 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
                   style={{ boxShadow: '0 6px 0 rgba(30,27,75,.3)' }}>
                   <Award className={`w-8 h-8 ${doneAll === totalAll && totalAll > 0 ? 'text-white' : 'text-slate-400'}`} />
                 </div>
-                <p className="text-center text-[11px] font-black text-slate-600 mt-2 whitespace-nowrap">{doneAll === totalAll && totalAll > 0 ? 'Day cleared!' : 'Finish'}</p>
+                <p className="text-center text-[11px] font-black text-white drop-shadow mt-2 whitespace-nowrap">{doneAll === totalAll && totalAll > 0 ? 'Day cleared!' : 'Finish'}</p>
               </div>
             </div>
           </div>
         </>
       )}
       {/* A round opened: its tasks, to tick or review */}
-      <AnimatePresence>
-        {selected && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true">
-            <motion.div className="absolute inset-0 bg-slate-950/50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSelectedId(null)} />
-            <motion.div
-              className="relative w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl max-h-[82vh] flex flex-col"
-              initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} transition={{ type: 'spring', damping: 30, stiffness: 320 }}
-            >
+      {selected && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true">
+          <div className={`absolute inset-0 bg-slate-950/50 transition-opacity duration-300 ${sheetShown ? 'opacity-100' : 'opacity-0'}`} onClick={() => setSelectedId(null)} />
+          <div className={`relative w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl max-h-[82vh] flex flex-col transition-transform duration-300 ease-out ${sheetShown ? 'translate-y-0' : 'translate-y-full'}`}>
               <div className="px-4 pt-3 pb-2 shrink-0">
                 <div className="w-10 h-1 rounded-full bg-slate-200 mx-auto mb-3" />
                 <div className="flex items-center gap-2">
@@ -699,10 +765,9 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
                   })}
                 </ol>
               </div>
-            </motion.div>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </div>
   );
 };

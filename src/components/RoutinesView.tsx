@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { 
   Clock, 
   Plus, 
@@ -27,6 +27,9 @@ import { Routine, Task, Tag, TaskType } from '../types';
 import { taskService } from '../services/dataService';
 import { success, tap } from '../utils/haptics';
 import { dayKey, isDailyHabit } from '../utils/todayLogic';
+import { MAP_W, pathNodes, mapHeight, segmentPath, starsFor } from '../utils/routinePath';
+import { useBackLayer } from '../utils/backNav';
+import { motion, AnimatePresence } from 'motion/react';
 
 /** Done today? A daily habit counts through its history (the same record Today and Tasks > Daily use); anything else through its status. */
 const doneToday = (t: Task, now = new Date()): boolean =>
@@ -461,11 +464,27 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   const nextUp = pendingAll.find(p => getTaskTargetMinutes(p.t) >= nowMins - 15) || pendingAll[0] || null;
   const inWindow = stats.find(x => x.routine.startTime && x.routine.endTime &&
     nowMins >= timeToMinutes(x.routine.startTime) && nowMins <= timeToMinutes(x.routine.endTime) && x.done < x.total);
-  const selected = stats.find(x => x.routine.id === selectedId) || inWindow || stats.find(x => x.done < x.total) || stats[0] || null;
+  const selected = stats.find(x => x.routine.id === selectedId) || null;
+  const current = inWindow || stats.find(x => x.done < x.total) || null;
+  const nodes = pathNodes(stats.length + 1); // the last one is the finish chest
+  const finish = nodes[nodes.length - 1];
+  const mapH = mapHeight(stats.length + 1);
+  const currentRef = useRef<HTMLButtonElement | null>(null);
+  const scrolledFor = useRef('');
   const showSchedule = selected ? !!scheduleOpen[selected.routine.id] : false;
 
   const ringSize = 64, ringR = 27, ringC = 2 * Math.PI * ringR;
   const allPct = totalAll === 0 ? 0 : doneAll / totalAll;
+
+  useBackLayer(!!selected, () => setSelectedId(null));
+  // Bring the round you are on into view, once per day-list.
+  useEffect(() => {
+    const key = current?.routine.id || '';
+    if (!key || scrolledFor.current === key) return;
+    scrolledFor.current = key;
+    const t = setTimeout(() => currentRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350);
+    return () => clearTimeout(t);
+  }, [current?.routine.id]);
 
   const complete = (task: Task) => { if (!doneToday(task)) success(); else tap(); handleToggleTaskComplete(task); };
 
@@ -517,90 +536,173 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
             </div>
           )}
 
-          {/* Routine chips */}
-          <div className="flex gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1 pb-1">
-            {stats.map(x => {
-              const on = selected?.routine.id === x.routine.id;
-              const pct = x.total === 0 ? 0 : (x.done / x.total) * 100;
-              return (
-                <button key={x.routine.id} onClick={() => setSelectedId(x.routine.id)}
-                  className={`shrink-0 rounded-2xl border px-3 py-2 text-left min-w-[8.5rem] transition-colors ${on ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-100 text-slate-700 shadow-sm'}`}>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: x.color }} />
-                    <span className="text-[13px] font-bold truncate max-w-[7rem]">{x.routine.title}</span>
-                  </span>
-                  <span className={`block text-[12px] font-semibold mt-0.5 ${on ? 'text-white/70' : 'text-slate-400'}`}>
-                    {x.done}/{x.total}{x.routine.startTime ? ` · ${minutesTo12Hour(timeToMinutes(x.routine.startTime))}` : ''}
-                  </span>
-                  <span className={`block h-1 rounded-full mt-1.5 overflow-hidden ${on ? 'bg-white/20' : 'bg-slate-100'}`}>
-                    <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: x.color, transition: 'width .5s ease' }} />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {/* Level map: each routine is a round on a winding path, in order of time of day */}
+          <div className="relative rounded-3xl overflow-hidden shadow-sm border border-indigo-100 bg-gradient-to-b from-sky-100 via-indigo-100 to-fuchsia-100">
+            <div className="relative w-full" style={{ aspectRatio: `${MAP_W} / ${mapH}` }}>
+              <svg viewBox={`0 0 ${MAP_W} ${mapH}`} className="absolute inset-0 w-full h-full" aria-hidden>
+                {/* soft scenery */}
+                {nodes.map((n, i) => (
+                  <g key={`d${i}`} opacity=".55">
+                    <circle cx={n.labelLeft ? 40 : MAP_W - 40} cy={n.y - 46} r={9 + (i % 3) * 4} fill="#fff" />
+                    <circle cx={n.labelLeft ? 62 : MAP_W - 62} cy={n.y + 40} r={5 + (i % 2) * 3} fill="#fff" />
+                  </g>
+                ))}
+                {/* the trail */}
+                {nodes.slice(0, -1).map((n, i) => (
+                  <path key={`t${i}`} d={segmentPath(n, nodes[i + 1])} fill="none" stroke="#fff" strokeWidth="22" strokeLinecap="round" opacity=".9" />
+                ))}
+                {nodes.slice(0, -1).map((n, i) => (
+                  <path key={`p${i}`} d={segmentPath(n, nodes[i + 1])} fill="none"
+                    stroke={stats[i] && stats[i].total > 0 && stats[i].done === stats[i].total ? '#34d399' : '#c7d2fe'}
+                    strokeWidth="9" strokeLinecap="round" strokeDasharray={stats[i] && stats[i].done === stats[i].total ? undefined : '2 14'} />
+                ))}
+              </svg>
 
-          {/* Selected routine: timeline */}
-          {selected && (
-            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-3.5">
-              <div className="flex items-center gap-2">
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-[16px] font-black text-slate-900 truncate">{selected.routine.title}</h3>
-                  <p className="text-[12px] text-slate-400 font-semibold flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" />
-                    {selected.routine.startTime
-                      ? `${minutesTo12Hour(timeToMinutes(selected.routine.startTime))}${selected.routine.endTime ? ` – ${minutesTo12Hour(timeToMinutes(selected.routine.endTime))}` : ''}`
-                      : 'No time window set'}
-                  </p>
-                </div>
-                <button onClick={() => setScheduleOpen(o => ({ ...o, [selected.routine.id]: !o[selected.routine.id] }))}
-                  className={`px-2.5 py-1.5 rounded-lg text-[12px] font-bold flex items-center gap-1 ${showSchedule ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
-                  <Sparkles className="w-3.5 h-3.5" /> Schedule
-                </button>
-                <button onClick={() => onEditRoutine(selected.routine)} aria-label="Edit routine" className="p-2 rounded-lg bg-slate-100 text-slate-600"><Edit3 className="w-4 h-4" /></button>
-              </div>
-
-              {showSchedule && (
-                <div className="mt-2.5 bg-indigo-50/60 border border-indigo-100 rounded-xl p-2.5">
-                  <p className="text-[12px] text-slate-500">Spread target times evenly across the routine window.</p>
-                  <div className="flex gap-2 mt-2">
-                    <button onClick={() => handleAutoSchedule(selected.routine, selected.list)} disabled={isUpdatingSchedule[selected.routine.id] || selected.list.length === 0}
-                      className="flex-1 py-2 rounded-lg bg-indigo-600 text-white text-[13px] font-bold disabled:opacity-40 flex items-center justify-center gap-1.5"><Play className="w-3.5 h-3.5 fill-current" /> Auto schedule</button>
-                    <button onClick={() => handleUpdateSchedule(selected.routine, selected.list)} disabled={isUpdatingSchedule[selected.routine.id] || selected.list.length === 0}
-                      className="flex-1 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-[13px] font-bold disabled:opacity-40 flex items-center justify-center gap-1.5"><RotateCcw className="w-3.5 h-3.5" /> Re-space</button>
-                  </div>
-                  {scheduleFeedback[selected.routine.id] && <p className="text-[12px] text-indigo-700 mt-2 flex items-start gap-1.5"><Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />{scheduleFeedback[selected.routine.id]}</p>}
-                </div>
-              )}
-
-              <ol className="relative mt-3 ml-1">
-                <span className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-slate-100" />
-                {selected.list.map((task, i) => {
-                  const done = doneToday(task);
-                  const at = getTaskTargetMinutes(task);
-                  const late = !done && task.targetTime && at < nowMins - 15;
-                  return (
-                    <li key={task.id} className="relative flex items-center gap-3 py-1.5">
-                      <button onClick={() => complete(task)} aria-label={done ? 'Mark as not done' : 'Mark done'}
-                        className={`relative z-10 w-8 h-8 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${done ? 'bg-emerald-500 border-emerald-500 text-white scale-95' : late ? 'bg-amber-50 border-amber-300 text-transparent' : 'bg-white border-slate-200 text-transparent active:border-emerald-400'}`}>
-                        <Check className="w-4 h-4" strokeWidth={3.5} />
+              {stats.map((x, i) => {
+                const n = nodes[i];
+                const all = x.total > 0 && x.done === x.total;
+                const isCurrent = current?.routine.id === x.routine.id;
+                const stars = starsFor(x.done, x.total);
+                const pct = x.total === 0 ? 0 : x.done / x.total;
+                return (
+                  <React.Fragment key={x.routine.id}>
+                    <div className="absolute" style={{ left: `${(n.x / MAP_W) * 100}%`, top: `${(n.y / mapH) * 100}%`, transform: 'translate(-50%, -50%)' }}>
+                      {isCurrent && <span className="absolute inset-0 rounded-full animate-ping opacity-40" style={{ background: x.color }} />}
+                      {isCurrent && (
+                        <span className="absolute -top-9 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-white text-[11px] font-black text-slate-800 shadow animate-bounce whitespace-nowrap">
+                          {x.done === 0 ? 'START' : 'KEEP GOING'}
+                        </span>
+                      )}
+                      <button
+                        ref={isCurrent ? currentRef : undefined}
+                        onClick={() => { tap(); setSelectedId(x.routine.id); }}
+                        aria-label={`${x.routine.title}, ${x.done} of ${x.total} done`}
+                        className="relative w-[68px] h-[68px] rounded-full flex items-center justify-center active:scale-90 transition-transform"
+                        style={{
+                          background: all ? 'linear-gradient(145deg,#fde68a,#f59e0b)' : `linear-gradient(145deg, ${x.color}cc, ${x.color})`,
+                          boxShadow: `0 6px 0 ${all ? '#b45309' : 'rgba(30,27,75,.35)'}, 0 10px 18px rgba(30,27,75,.25)`,
+                          border: '4px solid #fff',
+                        }}
+                      >
+                        <svg className="absolute -inset-[7px] -rotate-90" width="82" height="82" viewBox="0 0 82 82" aria-hidden>
+                          <circle cx="41" cy="41" r="38" fill="none" stroke="rgba(255,255,255,.35)" strokeWidth="4" />
+                          <circle cx="41" cy="41" r="38" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round"
+                            strokeDasharray={2 * Math.PI * 38} strokeDashoffset={2 * Math.PI * 38 * (1 - pct)} style={{ transition: 'stroke-dashoffset .6s ease' }} />
+                        </svg>
+                        {all ? <Trophy className="w-7 h-7 text-white drop-shadow" /> : <span className="text-[26px] font-black text-white drop-shadow leading-none">{i + 1}</span>}
                       </button>
-                      <div className="flex-1 min-w-0">
-                        <p className={`text-[14px] font-semibold truncate ${done ? 'line-through text-slate-300' : 'text-slate-800'}`}>{task.title}</p>
-                        <p className="text-[12px] text-slate-400 font-medium">{task.targetTime || 'No time'} · {task.duration || 1} min{late ? ' · running late' : ''}</p>
+                      <div className="absolute left-1/2 -translate-x-1/2 top-[76px] flex gap-0.5">
+                        {[0, 1, 2].map(k => <Star key={k} className={`w-4 h-4 ${k < stars ? 'text-amber-400 fill-amber-400' : 'text-white/80 fill-white/60'}`} strokeWidth={1.5} />)}
                       </div>
-                      <div className="flex flex-col shrink-0">
-                        <button onClick={() => handleMoveTask(selected.routine.id, selected.list, i, i - 1)} disabled={i === 0} aria-label="Move up" className="p-0.5 text-slate-300 disabled:opacity-20 active:text-slate-600"><ArrowUp className="w-3.5 h-3.5" /></button>
-                        <button onClick={() => handleMoveTask(selected.routine.id, selected.list, i, i + 1)} disabled={i === selected.list.length - 1} aria-label="Move down" className="p-0.5 text-slate-300 disabled:opacity-20 active:text-slate-600"><ArrowDown className="w-3.5 h-3.5" /></button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
+                    </div>
+
+                    <button
+                      onClick={() => { tap(); setSelectedId(x.routine.id); }}
+                      className="absolute text-left bg-white/85 backdrop-blur rounded-2xl px-2.5 py-1.5 shadow-sm max-w-[38%] active:scale-95 transition-transform"
+                      style={{
+                        top: `${(n.y / mapH) * 100}%`, transform: 'translateY(-50%)',
+                        ...(n.labelLeft ? { right: `${((MAP_W - n.x + 46) / MAP_W) * 100}%` } : { left: `${((n.x + 46) / MAP_W) * 100}%` }),
+                      }}
+                    >
+                      <span className="block text-[13px] font-black text-slate-900 leading-tight truncate">{x.routine.title}</span>
+                      <span className="block text-[11px] font-semibold text-slate-500 truncate">
+                        {x.routine.startTime ? minutesTo12Hour(timeToMinutes(x.routine.startTime)) + ' · ' : ''}{x.done}/{x.total}
+                      </span>
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+
+              {/* finish chest */}
+              <div className="absolute" style={{ left: `${(finish.x / MAP_W) * 100}%`, top: `${(finish.y / mapH) * 100}%`, transform: 'translate(-50%, -50%)' }}>
+                <div className={`w-[68px] h-[68px] rounded-2xl flex items-center justify-center border-4 border-white ${doneAll === totalAll && totalAll > 0 ? 'bg-gradient-to-br from-amber-300 to-orange-500 animate-bounce' : 'bg-white/60 grayscale'}`}
+                  style={{ boxShadow: '0 6px 0 rgba(30,27,75,.3)' }}>
+                  <Award className={`w-8 h-8 ${doneAll === totalAll && totalAll > 0 ? 'text-white' : 'text-slate-400'}`} />
+                </div>
+                <p className="text-center text-[11px] font-black text-slate-600 mt-2 whitespace-nowrap">{doneAll === totalAll && totalAll > 0 ? 'Day cleared!' : 'Finish'}</p>
+              </div>
             </div>
-          )}
+          </div>
         </>
       )}
+      {/* A round opened: its tasks, to tick or review */}
+      <AnimatePresence>
+        {selected && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true">
+            <motion.div className="absolute inset-0 bg-slate-950/50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSelectedId(null)} />
+            <motion.div
+              className="relative w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl max-h-[82vh] flex flex-col"
+              initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+            >
+              <div className="px-4 pt-3 pb-2 shrink-0">
+                <div className="w-10 h-1 rounded-full bg-slate-200 mx-auto mb-3" />
+                <div className="flex items-center gap-2">
+                  <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-black shrink-0" style={{ background: selected.color }}>
+                    {stats.findIndex(x => x.routine.id === selected.routine.id) + 1}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-[16px] font-black text-slate-900 truncate">{selected.routine.title}</h3>
+                    <p className="text-[12px] text-slate-400 font-semibold flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      {selected.routine.startTime
+                        ? `${minutesTo12Hour(timeToMinutes(selected.routine.startTime))}${selected.routine.endTime ? ` – ${minutesTo12Hour(timeToMinutes(selected.routine.endTime))}` : ''}`
+                        : 'No time window set'} · {selected.done}/{selected.total} done
+                    </p>
+                  </div>
+                  <button onClick={() => setScheduleOpen(o => ({ ...o, [selected.routine.id]: !o[selected.routine.id] }))}
+                    className={`px-2.5 py-1.5 rounded-lg text-[12px] font-bold flex items-center gap-1 ${showSchedule ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-600'}`}>
+                    <Sparkles className="w-3.5 h-3.5" /> Schedule
+                  </button>
+                  <button onClick={() => { const r = selected.routine; setSelectedId(null); onEditRoutine(r); }} aria-label="Edit routine" className="p-2 rounded-lg bg-slate-100 text-slate-600"><Edit3 className="w-4 h-4" /></button>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-100 mt-3 overflow-hidden">
+                  <div className="h-full rounded-full" style={{ width: `${selected.total ? (selected.done / selected.total) * 100 : 0}%`, background: selected.color, transition: 'width .4s ease' }} />
+                </div>
+              </div>
+
+              <div className="px-4 pb-5 overflow-y-auto overscroll-contain">
+                {showSchedule && (
+                  <div className="mb-2 bg-indigo-50/60 border border-indigo-100 rounded-xl p-2.5">
+                    <p className="text-[12px] text-slate-500">Spread target times evenly across the routine window.</p>
+                    <div className="flex gap-2 mt-2">
+                      <button onClick={() => handleAutoSchedule(selected.routine, selected.list)} disabled={isUpdatingSchedule[selected.routine.id] || selected.list.length === 0}
+                        className="flex-1 py-2 rounded-lg bg-indigo-600 text-white text-[13px] font-bold disabled:opacity-40 flex items-center justify-center gap-1.5"><Play className="w-3.5 h-3.5 fill-current" /> Auto schedule</button>
+                      <button onClick={() => handleUpdateSchedule(selected.routine, selected.list)} disabled={isUpdatingSchedule[selected.routine.id] || selected.list.length === 0}
+                        className="flex-1 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-[13px] font-bold disabled:opacity-40 flex items-center justify-center gap-1.5"><RotateCcw className="w-3.5 h-3.5" /> Re-space</button>
+                    </div>
+                    {scheduleFeedback[selected.routine.id] && <p className="text-[12px] text-indigo-700 mt-2 flex items-start gap-1.5"><Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />{scheduleFeedback[selected.routine.id]}</p>}
+                  </div>
+                )}
+
+                <ol className="relative ml-1">
+                  <span className="absolute left-[15px] top-2 bottom-2 w-0.5 bg-slate-100" />
+                  {selected.list.map((task, i) => {
+                    const done = doneToday(task);
+                    const at = getTaskTargetMinutes(task);
+                    const late = !done && task.targetTime && at < nowMins - 15;
+                    return (
+                      <li key={task.id} className="relative flex items-center gap-3 py-1.5">
+                        <button onClick={() => complete(task)} aria-label={done ? 'Mark as not done' : 'Mark done'}
+                          className={`relative z-10 w-8 h-8 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${done ? 'bg-emerald-500 border-emerald-500 text-white scale-95' : late ? 'bg-amber-50 border-amber-300 text-transparent' : 'bg-white border-slate-200 text-transparent active:border-emerald-400'}`}>
+                          <Check className="w-4 h-4" strokeWidth={3.5} />
+                        </button>
+                        <div className="flex-1 min-w-0">
+                          <p className={`text-[14px] font-semibold truncate ${done ? 'line-through text-slate-300' : 'text-slate-800'}`}>{task.title}</p>
+                          <p className="text-[12px] text-slate-400 font-medium">{task.targetTime || 'No time'} · {task.duration || 1} min{late ? ' · running late' : ''}</p>
+                        </div>
+                        <div className="flex flex-col shrink-0">
+                          <button onClick={() => handleMoveTask(selected.routine.id, selected.list, i, i - 1)} disabled={i === 0} aria-label="Move up" className="p-0.5 text-slate-300 disabled:opacity-20 active:text-slate-600"><ArrowUp className="w-3.5 h-3.5" /></button>
+                          <button onClick={() => handleMoveTask(selected.routine.id, selected.list, i, i + 1)} disabled={i === selected.list.length - 1} aria-label="Move down" className="p-0.5 text-slate-300 disabled:opacity-20 active:text-slate-600"><ArrowDown className="w-3.5 h-3.5" /></button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

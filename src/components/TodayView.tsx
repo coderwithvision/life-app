@@ -269,12 +269,6 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
   const openRenew = (id: string) => { setIntent({ kind: 'renew', id }); onOpenTab('renewals'); };
   const openAddDocument = () => { setIntent({ kind: 'add-renewal' }); onOpenTab('renewals'); };
   const openAddMeal = () => { setIntent({ kind: 'add-meal' }); onOpenTab('calories'); };
-  const clock = (t: Task) => {
-    const m = dueMinutes(t);
-    if (m >= 23 * 60 + 59) return '';
-    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-  };
-
   const allClear = total > 0 && summary.remaining === 0;
   const theme = dayTheme(now.getHours());
 
@@ -449,7 +443,6 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
           <div className={expanded.habits ? 'flex flex-wrap gap-2' : 'flex gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1'}>
             {(expanded.habits ? summary.habits : summary.habits.filter((h) => !h.done)).map(({ task, done, value }) => {
               const measurable = isMeasurable(task);
-              const time = clock(task);
               const shown = task.trackingType === 'time log' ? `${value}m` : String(value);
               return (
                 <div
@@ -468,7 +461,6 @@ export default function TodayView({ userId, tasks, transactions, settings, featu
                         {done && <Check className="w-3 h-3" strokeWidth={4} />}
                       </span>
                     )}
-                    {time && <span className={`text-[11px] font-bold ${done ? 'text-white/80' : 'text-slate-400'}`}>{time}</span>}
                     <span className="max-w-[8rem] truncate">{task.title}</span>
                     {measurable && <span className={`text-[12px] font-black px-1.5 rounded-full ${done ? 'bg-white/25' : 'bg-slate-100 text-slate-700'}`}>{shown}</span>}
                   </button>

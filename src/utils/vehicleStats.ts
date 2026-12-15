@@ -308,3 +308,23 @@ export function mileageLinks(all: VehicleRecord[], fuel: FuelSummary): MileageLi
   add('Fuel price', cx, cy);
   return out;
 }
+
+
+// ------------------------------------------------------------------ cost pie
+
+export interface PieSlice { kind: string; value: number; share: number }
+
+/** Splits the cost of ownership by kind, biggest first. Slices under 1% are folded into one "other" slice. */
+export function costPie(byKind: Record<string, number>): PieSlice[] {
+  const items = Object.entries(byKind).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const total = items.reduce((a, [, v]) => a + v, 0);
+  if (total <= 0) return [];
+  const out: PieSlice[] = [];
+  let rest = 0;
+  for (const [kind, value] of items) {
+    if (value / total < 0.01 && out.length >= 1) rest += value;
+    else out.push({ kind, value, share: value / total });
+  }
+  if (rest > 0) out.push({ kind: 'other', value: rest, share: rest / total });
+  return out;
+}

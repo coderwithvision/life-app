@@ -16,8 +16,10 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
+import { pathNodes, mapHeight, segmentPath, starsFor, MAP_W } from '../src/utils/routinePath';
+import { pathNodes, mapHeight, segmentPath, starsFor, MAP_W } from '../src/utils/routinePath';
 import { parseStamp, fmtDay, dayKey as vehDayKey } from '../src/utils/vehicleDates';
-import { fuelSummary, serviceStatus, costSummary, tyreTrend, currentOdometer, daysLeft, vehicleLife, mileageLinks, parkingLabel, pearson } from '../src/utils/vehicleStats';
+import { fuelSummary, serviceStatus, costSummary, tyreTrend, currentOdometer, daysLeft, vehicleLife, mileageLinks, parkingLabel, pearson, costPie } from '../src/utils/vehicleStats';
 import { buildLinked, entriesOf, linkedRenewalId, isLinkedRenewal } from '../src/utils/linkedRenewals';
 import { legacyToRecord, legacyToLinked } from '../src/utils/vehicleLegacy';
 import { shareListener, closeSharedListeners, sharedListenerCount } from '../src/services/sharedListener';
@@ -981,6 +983,18 @@ async function backTests() {
 }
 
 function vehicleTests() {
+  const pie = costPie({ fuel: 700, service: 200, tyre: 79, parking: 21 });
+  eq('cost pie: biggest first, shares add up', [pie.map((s) => s.kind), Math.round(pie.reduce((a, s) => a + s.share, 0) * 1000) / 1000], [['fuel', 'service', 'tyre', 'parking'], 1]);
+  const pie2 = costPie({ fuel: 1000, parking: 1, tyre: 2 });
+  eq('cost pie: slices under 1% fold into other', pie2.map((s) => s.kind), ['fuel', 'other']);
+  eq('cost pie: nothing spent gives no slices', costPie({ fuel: 0 }), []);
+  const nodes = pathNodes(6);
+  eq('route map: one node per round, top to bottom', [nodes.length, nodes.every((n, i) => i === 0 || n.y > nodes[i - 1].y)], [6, true]);
+  eq('route map: nodes stay on the map with room for labels', nodes.every((n) => n.x >= 80 && n.x <= MAP_W - 80), true);
+  eq('route map: labels face the roomier side', nodes.every((n) => n.labelLeft === (n.x > MAP_W / 2)), true);
+  eq('route map: finish chest fits', mapHeight(6) > nodes[5].y + 40, true);
+  eq('route map: curve starts and ends on its nodes', segmentPath({ x: 10, y: 0 }, { x: 50, y: 100 }), 'M 10 0 C 10 50, 50 50, 50 100');
+  eq('route map: stars', [starsFor(0, 4), starsFor(1, 4), starsFor(3, 4), starsFor(4, 4), starsFor(0, 0)], [0, 1, 2, 3, 0]);
   const d = parseStamp('11/12/2026, 3:05:00 pm')!;
   eq('vehicle date: locale text (day first, pm) is read', [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()], [2026, 11, 11, 15, 5]);
   const us = parseStamp('12/31/2026, 3:00:00 PM')!;

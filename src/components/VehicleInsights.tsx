@@ -1,6 +1,7 @@
 import React from 'react';
 import { Wrench, Fuel, Gauge, Wallet, Sparkles, TrendingDown, TrendingUp, Minus } from 'lucide-react';
 import type { Vehicle, VehicleRecord } from '../types';
+import { costPie } from '../utils/vehicleStats';
 import type { CostSummary, FuelSummary, MileageLink, ServiceStatus, TyreTrend } from '../utils/vehicleStats';
 import { fmtDay } from '../utils/vehicleDates';
 
@@ -15,6 +16,52 @@ function Spark({ values }: { values: number[] }) {
   return <svg width="60" height="18" viewBox="0 0 60 18" aria-hidden><polyline points={pts} fill="none" stroke="#0ea5e9" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" /></svg>;
 }
 
+const KIND_COLOR: Record<string, string> = {
+  fuel: '#10b981', service: '#f43f5e', bodyshop: '#f97316', tyre: '#0ea5e9', parking: '#8b5cf6',
+  accessory: '#eab308', insurance: '#3b82f6', pollution: '#14b8a6', roadside: '#ec4899', other: '#94a3b8',
+};
+
+/** Donut showing where the money went. Tap-free: the legend underneath carries the exact figures. */
+function CostPie({ byKind, total, sym }: { byKind: Record<string, number>; total: number; sym: string }) {
+  const slices = costPie(byKind);
+  if (!slices.length) return null;
+  const R = 44, C = 2 * Math.PI * R;
+  let acc = 0;
+  return (
+    <div className="flex items-center gap-3 mt-2">
+      <svg width="112" height="112" viewBox="0 0 112 112" role="img" aria-label="Cost of ownership by category" className="shrink-0">
+        <g transform="rotate(-90 56 56)">
+          {slices.length === 1 ? (
+            <circle cx="56" cy="56" r={R} fill="none" stroke={KIND_COLOR[slices[0].kind] || '#94a3b8'} strokeWidth="16" />
+          ) : slices.map((sl) => {
+            const len = sl.share * C;
+            const el = (
+              <circle key={sl.kind} cx="56" cy="56" r={R} fill="none" stroke={KIND_COLOR[sl.kind] || '#94a3b8'} strokeWidth="16"
+                strokeDasharray={`${Math.max(0, len - 1.5)} ${C - Math.max(0, len - 1.5)}`} strokeDashoffset={-acc} />
+            );
+            acc += len;
+            return el;
+          })}
+        </g>
+        <text x="56" y="52" textAnchor="middle" className="fill-slate-400" style={{ fontSize: 9, fontWeight: 700 }}>Total</text>
+        <text x="56" y="67" textAnchor="middle" className="fill-slate-900" style={{ fontSize: 13, fontWeight: 900 }}>{sym}{compact(total)}</text>
+      </svg>
+      <ul className="min-w-0 flex-1 space-y-1">
+        {slices.map((sl) => (
+          <li key={sl.kind} className="flex items-center gap-1.5 text-[12px]">
+            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: KIND_COLOR[sl.kind] || '#94a3b8' }} />
+            <span className="font-semibold text-slate-700 truncate">{KIND_LABEL[sl.kind] || 'Other'}</span>
+            <span className="ml-auto text-slate-500 tabular-nums">{sym}{n0(sl.value)}</span>
+            <span className="w-9 text-right text-slate-400 tabular-nums">{Math.round(sl.share * 100)}%</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const compact = (n: number) => (n >= 1e7 ? `${n1(n / 1e7)}Cr` : n >= 1e5 ? `${n1(n / 1e5)}L` : n >= 1e4 ? `${n1(n / 1e3)}k` : n0(n));
+
 const KIND_LABEL: Record<string, string> = { fuel: 'Fuel', service: 'Service', bodyshop: 'Body shop', tyre: 'Tyre', parking: 'Parking', accessory: 'Accessories', insurance: 'Insurance', pollution: 'PUC', roadside: 'Roadside' };
 
 /** Calculated figures. Nothing here is stored: it is all worked out from the entries. */
@@ -23,7 +70,6 @@ export function VehicleInsights({ vehicle, sym, fuel, service, cost, tyre, links
 }) {
   const row = 'flex items-start gap-2.5';
   const ico = 'w-7 h-7 rounded-lg flex items-center justify-center shrink-0';
-  const kinds = Object.entries(cost.byKind).sort((a, b) => b[1] - a[1]).slice(0, 4);
   return (
     <div className="bg-white rounded-2xl p-3.5 border border-slate-100 shadow-sm space-y-3">
       <h4 className="text-[15px] font-black text-slate-900">At a glance</h4>
@@ -72,9 +118,7 @@ export function VehicleInsights({ vehicle, sym, fuel, service, cost, tyre, links
             <p className="text-slate-500">
               {cost.perMonth ? `${sym}${n0(cost.perMonth)} a month` : ''}{cost.perMonth && cost.perKm ? ' · ' : ''}{cost.perKm ? `${sym}${(Math.round(cost.perKm * 100) / 100).toLocaleString()} per km all-in` : ''}
             </p>
-            <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1 text-[11px] text-slate-400">
-              {kinds.map(([k, v]) => <span key={k}>{KIND_LABEL[k] || k} {sym}{n0(v)}</span>)}
-            </div>
+            <CostPie byKind={cost.byKind} total={cost.total} sym={sym} />
             {cost.byYear.length > 1 && (
               <div className="flex flex-wrap gap-x-3 text-[11px] text-slate-400">{cost.byYear.slice(0, 4).map((y) => <span key={y.year}>{y.year}: {sym}{n0(y.total)}</span>)}</div>
             )}

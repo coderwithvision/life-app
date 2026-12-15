@@ -16,6 +16,14 @@ let installed = false;
 
 const canUse = () => typeof window !== 'undefined' && typeof window.history?.pushState === 'function';
 
+// A page reload (the live-update "Restart now") keeps the web view's history, including the entries we pushed before.
+// Each of our entries carries its number in history.state, so a reload that lands on one is recognised here and those
+// leftovers are walked back to the start; otherwise the first few Back presses would do nothing visible.
+try {
+  const left = canUse() ? Number((window.history.state as any)?.lifeBack) : 0;
+  if (left > 0) pushed = left;
+} catch { /* ignore */ }
+
 function reconcile() {
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
@@ -26,6 +34,9 @@ function reconcile() {
     } catch { /* history not available: back simply leaves the app as before */ }
   }, 0);
 }
+
+// Walk back over entries left behind by an earlier load (see above). Not in tests, where there is no window.
+if (pushed > 0) { installed = true; window.addEventListener('popstate', onPop); reconcile(); }
 
 function onPop() {
   if (skip > 0) { skip -= 1; return; }

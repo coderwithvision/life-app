@@ -530,6 +530,8 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   // The sheet keeps its content while it slides away (mountedId lags selectedId by the length of the animation).
   const [mountedId, setMountedId] = useState<string | null>(null);
   const [sheetShown, setSheetShown] = useState(false);
+  const [dragY, setDragY] = useState<number | null>(null); // finger pulling the sheet down
+  const dragStart = useRef<number | null>(null);
   const selected = stats.find(x => x.routine.id === mountedId) || null;
   const current = inWindow || stats.find(x => x.done < x.total) || null;
   const nodes = pathNodes(stats.length + 1); // the last one is the finish chest
@@ -699,9 +701,29 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
       {selected && (
         <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true">
           <div className={`absolute inset-0 bg-slate-950/50 transition-opacity duration-300 ${sheetShown ? 'opacity-100' : 'opacity-0'}`} onClick={() => setSelectedId(null)} />
-          <div className={`relative w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl max-h-[82vh] flex flex-col transition-transform duration-300 ease-out ${sheetShown ? 'translate-y-0' : 'translate-y-full'}`}>
-              <div className="px-4 pt-3 pb-2 shrink-0">
-                <div className="w-10 h-1 rounded-full bg-slate-200 mx-auto mb-3" />
+          <div
+            className={`relative w-full max-w-2xl bg-white rounded-t-3xl shadow-2xl max-h-[82vh] flex flex-col ease-out ${dragY === null ? 'transition-transform duration-300' : ''} ${sheetShown ? 'translate-y-0' : 'translate-y-full'}`}
+            style={dragY ? { transform: `translateY(${dragY}px)` } : undefined}
+          >
+              <div
+                className="px-4 pt-1 pb-2 shrink-0"
+                onTouchStart={(e) => { dragStart.current = e.touches[0].clientY; }}
+                onTouchMove={(e) => {
+                  if (dragStart.current === null) return;
+                  const dy = e.touches[0].clientY - dragStart.current;
+                  if (dy > 6) setDragY(dy - 6);
+                }}
+                onTouchEnd={() => {
+                  const dy = dragY || 0;
+                  dragStart.current = null;
+                  setDragY(null);
+                  if (dy > 80) setSelectedId(null);
+                }}
+                onTouchCancel={() => { dragStart.current = null; setDragY(null); }}
+              >
+                <button type="button" aria-label="Close" onClick={() => setSelectedId(null)} className="block w-full pt-2 pb-3" style={{ touchAction: 'none' }}>
+                  <span className="block w-12 h-1.5 rounded-full bg-slate-300 mx-auto" />
+                </button>
                 <div className="flex items-center gap-2">
                   <span className="w-10 h-10 rounded-full flex items-center justify-center text-white font-black shrink-0" style={{ background: selected.color }}>
                     {stats.findIndex(x => x.routine.id === selected.routine.id) + 1}

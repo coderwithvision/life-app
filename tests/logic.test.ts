@@ -17,7 +17,6 @@ import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
 import { pathNodes, mapHeight, segmentPath, starsFor, MAP_W } from '../src/utils/routinePath';
-import { pathNodes, mapHeight, segmentPath, starsFor, MAP_W } from '../src/utils/routinePath';
 import { parseStamp, fmtDay, dayKey as vehDayKey } from '../src/utils/vehicleDates';
 import { fuelSummary, serviceStatus, costSummary, tyreTrend, currentOdometer, daysLeft, vehicleLife, mileageLinks, parkingLabel, pearson, costPie } from '../src/utils/vehicleStats';
 import { buildLinked, entriesOf, linkedRenewalId, isLinkedRenewal } from '../src/utils/linkedRenewals';

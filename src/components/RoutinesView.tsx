@@ -27,6 +27,7 @@ import { Routine, Task, Tag, TaskType } from '../types';
 import { taskService } from '../services/dataService';
 import { success, tap } from '../utils/haptics';
 import { dayKey, isDailyHabit } from '../utils/todayLogic';
+import { FREQ_TABS, matchesFrequency, type FreqTab } from '../utils/taskFrequency';
 import { MAP_W, pathNodes, mapHeight, segmentPath, starsFor } from '../utils/routinePath';
 import { useBackLayer } from '../utils/backNav';
 
@@ -286,24 +287,50 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   const [scheduleFeedback, setScheduleFeedback] = useState<Record<string, string>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 'today' = what is due today (the default); any other value lists that frequency's tasks, due today or not.
+  const [freq, setFreq] = useState<'today' | FreqTab>('today');
   const [scheduleOpen, setScheduleOpen] = useState<Record<string, boolean>>({});
   const [orderedTasksMap, setOrderedTasksMap] = useState<Record<string, Task[]>>({});
 
   const today = useMemo(() => new Date(), []);
   const todayFormatted = useMemo(() => format(today, 'EEEE, MMM d'), [today]);
 
-  // Map each routine to its tasks due TODAY (sorted strictly ascending by time)
+  const dueMs = (t: Task) => { const d: any = t.dueDate; if (!d) return Infinity; const v = d.toDate ? d.toDate() : d.seconds ? new Date(d.seconds * 1000) : new Date(d); return isNaN(v.getTime()) ? Infinity : startOfDay(v).getTime(); };
+
+  // A task belongs to the page when it is due today ("Today"), or - for a frequency - when it is that frequency and still open
+  // (or finished today, so ticking it does not make it vanish).
+  const inScope = useCallback((t: Task, tab: 'today' | FreqTab): boolean => {
+    if (t.deleted || !t.routineId) return false;
+    if (tab === 'today') return isTaskDueToday(t, today);
+    return matchesFrequency(t, tab) && (t.status !== 'completed' || isTaskDueToday(t, today));
+  }, [today]);
+
+  const sortScope = (list: Task[], tab: 'today' | FreqTab) =>
+    list.sort((a, b) => tab === 'today'
+      ? getTaskTargetMinutes(a) - getTaskTargetMinutes(b)
+      : (dueMs(a) - dueMs(b)) || (getTaskTargetMinutes(a) - getTaskTargetMinutes(b)));
+
+  // Each routine's tasks for the chosen frequency.
   const routineTodayTasksMap = useMemo(() => {
     const map: Record<string, Task[]> = {};
     routines.forEach(routine => {
-      let filtered = tasks.filter(t => t.routineId === routine.id && isTaskDueToday(t, today));
-      filtered = filtered.sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b));
-      map[routine.id] = filtered;
+      map[routine.id] = sortScope(tasks.filter(t => t.routineId === routine.id && inScope(t, freq)), freq);
     });
     return map;
-  }, [routines, tasks, today]);
+  }, [routines, tasks, freq, inScope]);
 
-  // Filter routines to ONLY show those with AT LEAST ONE task due today
+  // How many routines each tab of the bar would show.
+  const freqCounts = useMemo(() => {
+    const out: Record<string, number> = {};
+    (['today', ...FREQ_TABS.map(f => f.id)] as const).forEach(tab => {
+      const used = new Set<string>();
+      tasks.forEach(t => { if (t.routineId && inScope(t, tab as any)) used.add(t.routineId); });
+      out[tab] = routines.filter(r => used.has(r.id)).length;
+    });
+    return out;
+  }, [routines, tasks, inScope]);
+
+  // Only routines with at least one task in the chosen scope
   const activeTodayRoutines = useMemo(() => {
     return routines
       .filter(routine => {
@@ -390,7 +417,8 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
         return;
       }
 
-      const sortedTasks = [...routineTasks].sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b));
+      // The order on screen is the order you arranged (arrows), so that is the order the times are handed out in.
+      const sortedTasks = [...routineTasks];
 
       const startMins = routine.startTime ? timeToMinutes(routine.startTime) : 360;
       const endMins = routine.endTime ? timeToMinutes(routine.endTime) : (startMins + 60);
@@ -427,7 +455,7 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
 
       setOrderedTasksMap(prev => ({
         ...prev,
-        [routine.id]: updatedTasks.sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b))
+        [routine.id]: updatedTasks
       }));
 
       const stepStr = intervalMinutes >= 1 
@@ -491,7 +519,7 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
 
       setOrderedTasksMap(prev => ({
         ...prev,
-        [routine.id]: updatedTasks.sort((a, b) => getTaskTargetMinutes(a) - getTaskTargetMinutes(b))
+        [routine.id]: updatedTasks
       }));
 
       setScheduleFeedback(prev => ({
@@ -541,6 +569,7 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
   const scrolledFor = useRef('');
   const showSchedule = selected ? !!scheduleOpen[selected.routine.id] : false;
 
+  const freqLabel = freq === 'today' ? 'Today' : (FREQ_TABS.find(f => f.id === freq)?.label || '');
   const ringSize = 64, ringR = 27, ringC = 2 * Math.PI * ringR;
   const allPct = totalAll === 0 ? 0 : doneAll / totalAll;
 
@@ -579,9 +608,9 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
           <span className="absolute inset-0 flex items-center justify-center text-[15px] font-black">{doneAll}/{totalAll}</span>
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-[12px] font-bold text-white/70">{todayFormatted}</p>
+          <p className="text-[12px] font-bold text-white/70">{freq === 'today' ? todayFormatted : `${freqLabel} · ${todayFormatted}`}</p>
           <h2 className="text-lg font-black leading-tight">
-            {totalAll === 0 ? 'No routines today' : doneAll === totalAll ? 'All routines done!' : `${totalAll - doneAll} step${totalAll - doneAll === 1 ? '' : 's'} to go`}
+            {totalAll === 0 ? (freq === 'today' ? 'No routines today' : `No ${freqLabel.toLowerCase()} routines`) : doneAll === totalAll ? 'All routines done!' : `${totalAll - doneAll} step${totalAll - doneAll === 1 ? '' : 's'} to go`}
           </h2>
           <p className="text-[13px] text-white/80 truncate">{stats.length} routine{stats.length === 1 ? '' : 's'} active</p>
         </div>
@@ -590,17 +619,38 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
         </button>
       </div>
 
+
+      {/* Frequency bar: same groups as the Tasks tab */}
+      <div className="flex gap-1.5 overflow-x-auto scrollbar-hide -mx-1 px-1 py-0.5 select-none" role="tablist" aria-label="Routine frequency">
+        {([{ id: 'today' as const, label: 'Today' }, ...FREQ_TABS] as { id: 'today' | FreqTab; label: string }[]).map(f => {
+          const on = freq === f.id;
+          const n = freqCounts[f.id] || 0;
+          return (
+            <button
+              key={f.id}
+              role="tab"
+              aria-selected={on}
+              onClick={() => { if (freq === f.id) return; tap(); setOrderedTasksMap({}); setSelectedId(null); setFreq(f.id); }}
+              className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-bold border transition-colors ${on ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 active:bg-slate-50'}`}
+            >
+              {f.label}
+              <span className={`min-w-[18px] px-1 rounded-full text-[10.5px] font-black text-center ${on ? 'bg-white/20 text-white' : n > 0 ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-400'}`}>{n}</span>
+            </button>
+          );
+        })}
+      </div>
+
       {stats.length === 0 ? (
         <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-8 text-center">
           <Trophy className="w-9 h-9 text-amber-400 mx-auto" />
-          <p className="text-[15px] font-black text-slate-800 mt-2">Nothing scheduled today</p>
-          <p className="text-[13px] text-slate-400 mt-1 max-w-xs mx-auto">Routines appear here on the days their tasks are due.</p>
+          <p className="text-[15px] font-black text-slate-800 mt-2">{freq === 'today' ? 'Nothing scheduled today' : `No ${freqLabel.toLowerCase()} routines`}</p>
+          <p className="text-[13px] text-slate-400 mt-1 max-w-xs mx-auto">{freq === 'today' ? 'Routines appear here on the days their tasks are due.' : 'Put a task of this frequency into a routine and it shows up here.'}</p>
           <button onClick={onOpenNewRoutineModal} className="mt-3 bg-slate-900 text-white font-bold text-[14px] rounded-xl px-4 py-2.5">New routine</button>
         </div>
       ) : (
         <>
           {/* Next up */}
-          {nextUp && (
+          {freq === 'today' && nextUp && (
             <div className="bg-white border border-slate-100 rounded-2xl shadow-sm p-3.5 flex items-center gap-3">
               <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0"><Zap className="w-5 h-5" /></div>
               <div className="flex-1 min-w-0">
@@ -776,7 +826,7 @@ const RoutinesViewComponent: React.FC<RoutinesViewProps> = ({
                         </button>
                         <div className="flex-1 min-w-0">
                           <p className={`text-[14px] font-semibold truncate ${done ? 'line-through text-slate-300' : 'text-slate-800'}`}>{task.title}</p>
-                          <p className="text-[12px] text-slate-400 font-medium">{task.targetTime || 'No time'} · {task.duration || 1} min{late ? ' · running late' : ''}</p>
+                          <p className="text-[12px] text-slate-400 font-medium">{freq !== 'today' && task.dueDate ? `${format(new Date((task.dueDate as any).toDate ? (task.dueDate as any).toDate() : (task.dueDate as any).seconds ? (task.dueDate as any).seconds * 1000 : task.dueDate), 'd MMM')} · ` : ''}{task.targetTime || 'No time'} · {task.duration || 1} min{late ? ' · running late' : ''}</p>
                         </div>
                         <div className="flex flex-col shrink-0">
                           <button onClick={() => handleMoveTask(selected.routine.id, selected.list, i, i - 1)} disabled={i === 0} aria-label="Move up" className="p-0.5 text-slate-300 disabled:opacity-20 active:text-slate-600"><ArrowUp className="w-3.5 h-3.5" /></button>

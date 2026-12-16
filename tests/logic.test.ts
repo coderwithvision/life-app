@@ -16,6 +16,7 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
+import { matchesFrequency, FREQ_TABS } from '../src/utils/taskFrequency';
 import { pathNodes, mapHeight, segmentPath, segmentControls, trailPoint, starsFor, MAP_W } from '../src/utils/routinePath';
 import { parseStamp, fmtDay, dayKey as vehDayKey } from '../src/utils/vehicleDates';
 import { fuelSummary, serviceStatus, costSummary, tyreTrend, currentOdometer, daysLeft, vehicleLife, mileageLinks, parkingLabel, pearson, costPie } from '../src/utils/vehicleStats';
@@ -982,6 +983,25 @@ async function backTests() {
 }
 
 function vehicleTests() {
+  const mk = (recurrence: any, type = 'recurring', extra: any = {}) => ({ id: 'x', title: 't', type, recurrence, tags: [], status: 'pending', ...extra }) as any;
+  const cases: Array<[string, any, string[]]> = [
+    ['every day', mk({ type: 'interval', interval: 1, unit: 'days' }), ['all', 'daily']],
+    ['mon+wed', mk({ type: 'weekly', weekDays: ['mo', 'we'] }), ['all', 'daily']],
+    ['one weekday', mk({ type: 'weekly', weekDays: ['mo'] }), ['all', 'weekly']],
+    ['every 2 weeks', mk({ type: 'interval', interval: 2, unit: 'weeks' }), ['all', 'weekly']],
+    ['monthly', mk({ type: 'interval', interval: 1, unit: 'months' }), ['all', 'monthly']],
+    ['month end', mk({ type: 'end-of-month' }), ['all', 'monthly']],
+    ['quarterly', mk({ type: 'interval', interval: 3, unit: 'months' }), ['all', 'quarterly']],
+    ['half-yearly', mk({ type: 'interval', interval: 6, unit: 'months' }), ['all', 'half-yearly']],
+    ['yearly', mk({ type: 'interval', interval: 1, unit: 'years' }), ['all', 'yearly']],
+    ['every 5 months', mk({ type: 'interval', interval: 5, unit: 'months' }), ['all', 'custom']],
+    ['one time', mk(undefined, 'one-time'), ['all', 'one-time']],
+    ['measurable', mk({ type: 'interval', interval: 1, unit: 'days' }, 'recurring', { trackingType: 'time log' }), ['all', 'count', 'daily']],
+  ];
+  for (const [name, task, expected] of cases) {
+    const got = FREQ_TABS.map((f) => f.id).filter((id) => matchesFrequency(task, id));
+    eq(`frequency bar: ${name}`, got.sort(), [...expected].sort());
+  }
   const pie = costPie({ fuel: 700, service: 200, tyre: 79, parking: 21 });
   eq('cost pie: biggest first, shares add up', [pie.map((s) => s.kind), Math.round(pie.reduce((a, s) => a + s.share, 0) * 1000) / 1000], [['fuel', 'service', 'tyre', 'parking'], 1]);
   const pie2 = costPie({ fuel: 1000, parking: 1, tyre: 2 });

@@ -16,6 +16,9 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
+import { conceptsToMap, conceptNote, SCIENCE_MAP_TITLE } from '../src/utils/conceptMap';
+import scienceData from '../src/data/scienceConcepts.json';
+import * as MMu from '../src/utils/mindMap';
 import { layerRoots, layerChildren, layerPath, layerStep, layerCard, layerLoops, layerTrailTo } from '../src/utils/mindMap';
 import { matchesFrequency, FREQ_TABS } from '../src/utils/taskFrequency';
 import { pathNodes, mapHeight, segmentPath, segmentControls, trailPoint, starsFor, MAP_W } from '../src/utils/routinePath';
@@ -984,6 +987,28 @@ async function backTests() {
 }
 
 function vehicleTests() {
+  {
+    const concepts: any[] = (scienceData as any).concepts;
+    const map = conceptsToMap(concepts);
+    const parentLinks = concepts.reduce((a: number, c: any) => a + (c.parents || []).length, 0);
+    eq('concept map: one node per concept, one link per parent', [map.nodes.length, map.links.length], [concepts.length, parentLinks]);
+    eq('concept map: nothing is lost when the app cleans it', MMu.sanitize(map).nodes.length === map.nodes.length && MMu.sanitize(map).links.length === parentLinks, true);
+    eq('concept map: notes fit, size is far below the limit', [map.nodes.every((n) => (n.note || '').length <= MMu.MAX_NOTE), MMu.estimateBytes(map) < MMu.MAX_DOC_BYTES / 4], [true, true]);
+    eq('concept map: subject colours and corners', [map.nodes.find((n) => n.id === 'sc_euclid')!.color, map.nodes.find((n) => n.id === 'sc_efe')!.color, map.nodes.find((n) => n.id === 'sc_euclid')!.info], ['violet', 'rose', { tl: 'c. 300 BC', tr: 'Euclid', bl: 'Not taught yet' }]);
+    eq('concept map: a node with five parents keeps all five', MMu.parentsOf(map, 'sc_maxwell').length, 5);
+    eq('concept map: tops are the concepts without parents', MMu.layerRoots(map).sort(), concepts.filter((c: any) => !c.parents.length).map((c: any) => 'sc_' + c.id).sort());
+    eq('concept map: no loops, so the layers end by themselves', MMu.layerLoops(map), []);
+    eq('concept map: authors lose bracketed remarks', map.nodes.find((n) => n.id === 'sc_maxwell')!.info!.tr, 'Maxwell, Heaviside');
+    // importing again changes nothing; an update keeps what you moved and what you added, and adds only the new concept
+    const again = conceptsToMap(concepts, map);
+    eq('concept map: importing twice does not duplicate', [again.nodes.length, again.links.length], [map.nodes.length, map.links.length]);
+    const mine = { ...map, nodes: [...map.nodes.map((n) => (n.id === 'sc_efe' ? { ...n, x: 9999, y: -5 } : n)), { id: 'own1', text: 'My idea', x: 5, y: 5, color: 'slate' }] };
+    const upd = conceptsToMap([...concepts, { id: 'newc', name: 'Brand new', subject: 'Mechanics', status: 'named', parents: ['efe', 'nope'] }], mine);
+    const efe = upd.nodes.find((n) => n.id === 'sc_efe')!;
+    eq('concept map: update keeps moved nodes, own nodes and adds the new concept once', [efe.x, efe.y, upd.nodes.some((n) => n.id === 'own1'), upd.nodes.length, upd.links.length], [9999, -5, true, concepts.length + 2, parentLinks + 1]);
+    eq('concept map: a long note is cut, not dropped', conceptNote({ id: 'x', name: 'x', definition: 'd'.repeat(2000) }).length, MMu.MAX_NOTE);
+    eq('concept map: title', SCIENCE_MAP_TITLE, 'Science concept map');
+  }
   {
     const node = (id: string, x: number, y: number) => ({ id, text: id, x, y, color: 'slate' }) as any;
     // R1 and R2 are tops. R1 -> A, B.  R2 -> B (B has two parents).  A -> C.  B -> C.  X <-> Y is a loop with no top.

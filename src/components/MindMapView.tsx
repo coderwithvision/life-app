@@ -8,6 +8,8 @@ import {
 import { auth, db } from '../firebase';
 import * as MM from '../utils/mindMap';
 import { MindMapLayers } from './MindMapLayers';
+import { conceptsToMap, SCIENCE_MAP_TITLE, type Concept } from '../utils/conceptMap';
+import scienceData from '../data/scienceConcepts.json';
 import { tap, thud, warn } from '../utils/haptics';
 
 /**
@@ -898,6 +900,7 @@ export default function MindMapView() {
   const [useCorners, setUseCorners] = useState(false);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(async () => {
     if (!uid) return;
@@ -934,6 +937,34 @@ export default function MindMapView() {
     } catch (err: any) {
       console.error(err);
       setError(err?.code === 'permission-denied' ? 'Mind maps need one Firestore rules update first. See MINDMAP_MATHLAB.md, step "Publish the rules".' : 'Could not create the map.');
+    }
+  };
+
+  // The science concept map (from the Claude lessons) as a ready-made map: added once, and updated in place later.
+  const concepts = (scienceData as unknown as { concepts: Concept[] }).concepts;
+  const conceptsDate = (scienceData as unknown as { meta?: { updated?: string } }).meta?.updated;
+  const science = maps?.find((m) => m.title === SCIENCE_MAP_TITLE);
+  const addScience = async () => {
+    if (!uid || importing) return;
+    setImporting(true);
+    try {
+      if (science) {
+        const data = conceptsToMap(concepts, science.data);
+        await updateDoc(doc(db, 'mindmaps', science.id), { nodes: data.nodes, links: data.links, corners: data.corners ?? {}, updatedAt: serverTimestamp() });
+        setMaps((m) => (m || []).map((x) => (x.id === science.id ? { ...x, data, updatedAt: Date.now() } : x)));
+        setOpenId(science.id);
+      } else {
+        const data = conceptsToMap(concepts);
+        const ref = await addDoc(collection(db, 'mindmaps'), { userId: uid, title: SCIENCE_MAP_TITLE, nodes: data.nodes, links: data.links, corners: data.corners ?? {}, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+        setMaps((m) => [{ id: ref.id, title: SCIENCE_MAP_TITLE, data, updatedAt: Date.now() }, ...(m || [])]);
+        setOpenId(ref.id);
+      }
+      setError(null);
+    } catch (err: any) {
+      console.error(err);
+      setError(err?.code === 'permission-denied' ? 'Mind maps need one Firestore rules update first. See MINDMAP_MATHLAB.md, step "Publish the rules".' : 'Could not add the science concept map.');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -999,6 +1030,22 @@ export default function MindMapView() {
       )}
 
       {error && <div className="px-3 py-2 rounded-xl bg-rose-50 text-rose-600 text-[12px] font-semibold">{error}</div>}
+
+      {maps !== null && (
+        <div className="bg-sky-50/70 border border-sky-100 rounded-2xl p-3 flex items-center gap-3">
+          <span className="w-10 h-10 rounded-xl bg-white text-sky-500 flex items-center justify-center shrink-0"><Network className="w-5 h-5" /></span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-[14px] font-bold text-slate-800">{SCIENCE_MAP_TITLE}</span>
+            <span className="block text-[12px] text-slate-500">
+              {concepts.length} concepts from your lessons{conceptsDate ? `, as of ${new Date(conceptsDate).toLocaleDateString()}` : ''}. Open the Layers view to go from basics upwards.
+              {science ? ' Updating keeps your own nodes and positions.' : ''}
+            </span>
+          </span>
+          <button onClick={addScience} disabled={importing} className="shrink-0 px-3 py-2 rounded-xl bg-sky-600 text-white text-[13px] font-bold active:bg-sky-700 disabled:opacity-50">
+            {importing ? 'Working…' : science ? 'Update' : 'Add'}
+          </button>
+        </div>
+      )}
 
       {maps === null ? (
         <p className="text-[13px] text-slate-400 px-1">Loading…</p>

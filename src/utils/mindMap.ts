@@ -521,3 +521,56 @@ export function redo<T>(h: History<T>): History<T> {
   if (!h.future.length) return h;
   return { past: [...h.past, h.present], present: h.future[0], future: h.future.slice(1) };
 }
+
+// ---------------------------------------------------------------- layered view (L1, L2, L3 ...)
+
+const byPlace = (a: MapNode, b: MapNode) => (a.y - b.y) || (a.x - b.x) || a.id.localeCompare(b.id);
+
+/**
+ * Level 1: the nodes that have no parent. A loop with nothing above it has no such node, so the first node of every
+ * group that cannot be reached from a top node is added as well; nothing in the map is left without a way in.
+ */
+export function layerRoots(data: MapData): string[] {
+  const ids = idSet(data);
+  const hasParent = new Set<string>();
+  for (const l of data.links) if (ids.has(l.from) && ids.has(l.to) && l.from !== l.to) hasParent.add(l.to);
+  const sorted = [...data.nodes].sort(byPlace);
+  const roots = sorted.filter((n) => !hasParent.has(n.id)).map((n) => n.id);
+  const reached = new Set<string>(roots);
+  for (const r of roots) for (const d of descendants(data, r)) reached.add(d);
+  for (const n of sorted) {
+    if (reached.has(n.id)) continue;
+    roots.push(n.id);
+    reached.add(n.id);
+    for (const d of descendants(data, n.id)) reached.add(d);
+  }
+  return roots;
+}
+
+/** The children of one node, as they are laid out on the canvas (top to bottom, then left to right). A node with several parents is listed under each of them. */
+export function layerChildren(data: MapData, id: string): string[] {
+  const byId = new Map(data.nodes.map((n) => [n.id, n]));
+  const seen = new Set<string>();
+  const kids: MapNode[] = [];
+  for (const l of data.links) {
+    if (l.from !== id || l.to === id || seen.has(l.to)) continue;
+    const n = byId.get(l.to);
+    if (!n) continue;
+    seen.add(l.to);
+    kids.push(n);
+  }
+  return kids.sort(byPlace).map((n) => n.id);
+}
+
+/** Keeps the part of a drill-down path that is still valid (a node may have been deleted or unlinked since). */
+export function layerPath(data: MapData, path: string[]): string[] {
+  const ids = idSet(data);
+  const out: string[] = [];
+  for (const id of path) {
+    if (!ids.has(id)) break;
+    const ok = out.length === 0 ? layerRoots(data).includes(id) : layerChildren(data, out[out.length - 1]).includes(id);
+    if (!ok) break;
+    out.push(id);
+  }
+  return out;
+}

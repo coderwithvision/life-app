@@ -3,10 +3,11 @@ import { useBackLayer } from '../utils/backNav';
 import { collection, doc, query, serverTimestamp, where } from 'firebase/firestore';
 import { addDoc, deleteDoc, getDocs, updateDoc } from '../services/firestoreMeter';
 import {
-  ArrowLeft, Check, ChevronDown, ChevronRight, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Settings2, Trash2, Undo2, X,
+  ArrowLeft, Check, ChevronDown, ChevronRight, Layers, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Settings2, Trash2, Undo2, X,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import * as MM from '../utils/mindMap';
+import { MindMapLayers } from './MindMapLayers';
 import { tap, thud, warn } from '../utils/haptics';
 
 /**
@@ -296,6 +297,8 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const [drag, setDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const [rubber, setRubber] = useState<{ from: string; x: number; y: number } | null>(null);
   const [withKids, setWithKids] = useState(false);
+  const [layerMode, setLayerMode] = useState(false); // layered view (L1 > L2 > L3) instead of the free canvas
+  const [layerTrail, setLayerTrail] = useState<string[]>([]);
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -425,6 +428,8 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   }, [data, hidden]);
   const byId = useMemo(() => new Map(data.nodes.map((n) => [n.id, n])), [data]);
   const stats = useMemo(() => MM.limitState(data), [data]);
+  const trail = useMemo(() => MM.layerPath(data, layerTrail), [data, layerTrail]);
+  useBackLayer(layerMode && trail.length > 0, () => setLayerTrail(trail.slice(0, -1)));
   const posOf = (n: MM.MapNode) => (drag && drag.ids.has(n.id) ? { x: n.x + drag.dx, y: n.y + drag.dy } : { x: n.x, y: n.y });
 
   // what is on screen right now (keeps big maps fast)
@@ -500,6 +505,11 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const addChild = (parentId: string) => {
     const pos = MM.childSpawnPosition(dataRef.current, parentId);
     addAt(pos.x, pos.y, [parentId]);
+  };
+  const addInLayer = (parentId: string | null) => {
+    if (parentId) { addChild(parentId); return; }
+    const pos = MM.childSpawnPosition(dataRef.current, null);
+    addAt(pos.x, pos.y, []);
   };
   const deleteNode = (id: string) => {
     commit(MM.removeNode(dataRef.current, id));
@@ -700,6 +710,12 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         />
         <button onClick={doUndo} disabled={!hist.past.length} className={icon} aria-label="Undo"><Undo2 className="w-4 h-4" /></button>
         <button onClick={doRedo} disabled={!hist.future.length} className={icon} aria-label="Redo"><Redo2 className="w-4 h-4" /></button>
+        <button
+          onClick={() => { setLayerMode((v) => !v); setLinkMode(null); setSelectedId(null); setEditId(null); tap(); }}
+          className={`${icon} ${layerMode ? '!bg-neutral-800 !text-white' : ''}`}
+          aria-label={layerMode ? 'Back to the free canvas' : 'Layered view'}
+          title={layerMode ? 'Free canvas' : 'Layered view (L1, L2, L3...)'}
+        ><Layers className="w-4 h-4" /></button>
         <button onClick={fit} className={icon} aria-label="Fit to screen"><Maximize2 className="w-4 h-4" /></button>
         <button onClick={doTidy} className={icon} aria-label="Tidy layout" title="Tidy layout"><LayoutGrid className="w-4 h-4" /></button>
         <button onClick={() => { setEditId(null); setShowCorners(true); }} className={icon} aria-label="Corner sub-spaces" title="Corner sub-spaces"><Settings2 className="w-4 h-4" /></button>
@@ -754,6 +770,18 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
           </div>
         )}
 
+        {layerMode && (
+          <MindMapLayers
+            data={data}
+            path={trail}
+            onPath={setLayerTrail}
+            onEdit={(id) => { setSelectedId(id); setEditId(id); }}
+            onAdd={addInLayer}
+            tone={(c) => (TONE[c] || TONE.slate).bg}
+            status={saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : 'Not saved'}
+          />
+        )}
+
         {/* small status, bottom left (like a watermark) */}
         <div className="absolute left-2 bottom-1.5 z-10 text-[10px] font-semibold text-slate-500/80 flex items-center gap-1.5 pointer-events-none">
           <span>{stats.nodes} nodes</span>
@@ -795,7 +823,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         )}
 
         {/* action bar */}
-        {!editNode && !linkMode && !showCorners && (
+        {!editNode && !linkMode && !showCorners && !layerMode && (
           <div data-ui className="absolute bottom-5 inset-x-2 z-20 flex items-center gap-1.5 overflow-x-auto scrollbar-hide justify-center">
             {selected ? (
               <>
@@ -833,7 +861,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
               setEditId(null);
             }}
             onUnlink={(from, to) => commit(MM.removeLink(dataRef.current, from, to))}
-            onLink={(kind) => { setLinkMode({ kind, anchor: editNode.id }); setEditId(null); }}
+            onLink={(kind) => { setLayerMode(false); setLinkMode({ kind, anchor: editNode.id }); setEditId(null); }}
             onToggleCollapse={() => toggleCollapse(editNode.id)}
             onDelete={() => deleteNode(editNode.id)}
           />

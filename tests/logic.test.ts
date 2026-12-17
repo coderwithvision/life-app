@@ -16,6 +16,7 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
+import { layerRoots, layerChildren, layerPath } from '../src/utils/mindMap';
 import { matchesFrequency, FREQ_TABS } from '../src/utils/taskFrequency';
 import { pathNodes, mapHeight, segmentPath, segmentControls, trailPoint, starsFor, MAP_W } from '../src/utils/routinePath';
 import { parseStamp, fmtDay, dayKey as vehDayKey } from '../src/utils/vehicleDates';
@@ -983,6 +984,22 @@ async function backTests() {
 }
 
 function vehicleTests() {
+  {
+    const node = (id: string, x: number, y: number) => ({ id, text: id, x, y, color: 'slate' }) as any;
+    // R1 and R2 are tops. R1 -> A, B.  R2 -> B (B has two parents).  A -> C.  B -> C.  X <-> Y is a loop with no top.
+    const map: any = {
+      nodes: [node('R2', 300, 0), node('R1', 0, 0), node('A', 0, 100), node('B', 150, 100), node('C', 60, 200), node('X', 0, 400), node('Y', 100, 400)],
+      links: [{ from: 'R1', to: 'A' }, { from: 'R1', to: 'B' }, { from: 'R2', to: 'B' }, { from: 'A', to: 'C' }, { from: 'B', to: 'C' }, { from: 'X', to: 'Y' }, { from: 'Y', to: 'X' }],
+    };
+    eq('layers: level 1 is every node without a parent, plus one way into a loop', layerRoots(map), ['R1', 'R2', 'X']);
+    eq('layers: a node lists its own children only', [layerChildren(map, 'R1'), layerChildren(map, 'R2')], [['A', 'B'], ['B']]);
+    eq('layers: a node with two parents shows under both', [layerChildren(map, 'A'), layerChildren(map, 'B')], [['C'], ['C']]);
+    eq('layers: a loop can be walked round', [layerChildren(map, 'X'), layerChildren(map, 'Y')], [['Y'], ['X']]);
+    eq('layers: valid path is kept', layerPath(map, ['R1', 'B', 'C']), ['R1', 'B', 'C']);
+    eq('layers: path is cut where a link no longer exists', layerPath(map, ['R2', 'A', 'C']), ['R2']);
+    eq('layers: path is cut at a deleted node', layerPath({ ...map, nodes: map.nodes.filter((n: any) => n.id !== 'B') }, ['R1', 'B', 'C']), ['R1']);
+    eq('layers: empty map has no level 1', layerRoots({ nodes: [], links: [] }), []);
+  }
   const mk = (recurrence: any, type = 'recurring', extra: any = {}) => ({ id: 'x', title: 't', type, recurrence, tags: [], status: 'pending', ...extra }) as any;
   const cases: Array<[string, any, string[]]> = [
     ['every day', mk({ type: 'interval', interval: 1, unit: 'days' }), ['all', 'daily']],

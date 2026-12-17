@@ -567,10 +567,112 @@ export function layerPath(data: MapData, path: string[]): string[] {
   const ids = idSet(data);
   const out: string[] = [];
   for (const id of path) {
-    if (!ids.has(id)) break;
+    if (!ids.has(id) || out.includes(id)) break;
     const ok = out.length === 0 ? layerRoots(data).includes(id) : layerChildren(data, out[out.length - 1]).includes(id);
     if (!ok) break;
     out.push(id);
   }
+  return out;
+}
+
+/**
+ * What the layered view shows under the last node of `trail` (or at level 1 when the trail is empty).
+ * `kids` are the children you can go down into. `back` are children that are already on the trail: following them would
+ * only go round a loop, so they are shown as a way back up (with the position in the trail) instead of a new level.
+ * That keeps every trail shorter than the number of nodes, however the links loop.
+ */
+export function layerStep(data: MapData, trail: string[]): { kids: string[]; back: { id: string; at: number }[] } {
+  if (!trail.length) return { kids: layerRoots(data), back: [] };
+  const kids: string[] = [];
+  const back: { id: string; at: number }[] = [];
+  for (const id of layerChildren(data, trail[trail.length - 1])) {
+    const at = trail.indexOf(id);
+    if (at >= 0) back.push({ id, at });
+    else kids.push(id);
+  }
+  return { kids, back };
+}
+
+/** How a card is described: what can be opened below it, and whether a loop leads back up. */
+export function layerCard(data: MapData, trail: string[], id: string): { below: number; loops: number } {
+  const next = [...trail, id];
+  const { kids, back } = layerStep(data, next);
+  return { below: kids.length, loops: back.length };
+}
+
+/** Groups of nodes that lead back to themselves (strongly connected groups of two or more), each in the order a walk meets them. */
+export function layerLoops(data: MapData): string[][] {
+  const ids = idSet(data);
+  const adj = new Map<string, string[]>();
+  for (const n of data.nodes) adj.set(n.id, []);
+  for (const l of data.links) if (ids.has(l.from) && ids.has(l.to) && l.from !== l.to) adj.get(l.from)!.push(l.to);
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const groups: string[][] = [];
+  let counter = 0;
+  const order = [...data.nodes].sort(byPlace).map((n) => n.id);
+  for (const start of order) {
+    if (index.has(start)) continue;
+    // iterative Tarjan, so a long chain of nodes cannot overflow the call stack
+    const work: Array<{ v: string; i: number }> = [{ v: start, i: 0 }];
+    index.set(start, counter); low.set(start, counter); counter++;
+    stack.push(start); onStack.add(start);
+    while (work.length) {
+      const top = work[work.length - 1];
+      const out = adj.get(top.v)!;
+      if (top.i < out.length) {
+        const w = out[top.i++];
+        if (!index.has(w)) {
+          index.set(w, counter); low.set(w, counter); counter++;
+          stack.push(w); onStack.add(w);
+          work.push({ v: w, i: 0 });
+        } else if (onStack.has(w)) {
+          low.set(top.v, Math.min(low.get(top.v)!, index.get(w)!));
+        }
+      } else {
+        work.pop();
+        if (work.length) { const parent = work[work.length - 1].v; low.set(parent, Math.min(low.get(parent)!, low.get(top.v)!)); }
+        if (low.get(top.v) === index.get(top.v)) {
+          const comp: string[] = [];
+          let w: string;
+          do { w = stack.pop()!; onStack.delete(w); comp.push(w); } while (w !== top.v);
+          if (comp.length > 1) groups.push(comp);
+        }
+      }
+    }
+  }
+  // present each group as a walk round it: start at its top-left node and follow links inside the group
+  const place = new Map(order.map((id, i) => [id, i]));
+  return groups.map((g) => {
+    const inGroup = new Set(g);
+    const start = [...g].sort((a, b) => place.get(a)! - place.get(b)!)[0];
+    const seen = new Set<string>([start]);
+    const walk = [start];
+    const dfs = (v: string) => {
+      for (const w of adj.get(v)!) {
+        if (inGroup.has(w) && !seen.has(w)) { seen.add(w); walk.push(w); dfs(w); }
+      }
+    };
+    dfs(start);
+    return walk;
+  }).sort((a, b) => place.get(a[0])! - place.get(b[0])!);
+}
+
+/** The shortest route down from level 1 to a node, as a trail ending at that node. */
+export function layerTrailTo(data: MapData, id: string): string[] {
+  const roots = layerRoots(data);
+  const prev = new Map<string, string | null>();
+  const queue: string[] = [];
+  for (const r of roots) { prev.set(r, null); queue.push(r); }
+  for (let qi = 0; qi < queue.length && !prev.has(id); qi++) {
+    for (const c of layerChildren(data, queue[qi])) {
+      if (!prev.has(c)) { prev.set(c, queue[qi]); queue.push(c); }
+    }
+  }
+  if (!prev.has(id)) return [];
+  const out: string[] = [];
+  for (let cur: string | null | undefined = id; cur; cur = prev.get(cur)) out.unshift(cur);
   return out;
 }

@@ -16,7 +16,7 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
-import { layerRoots, layerChildren, layerPath } from '../src/utils/mindMap';
+import { layerRoots, layerChildren, layerPath, layerStep, layerCard, layerLoops, layerTrailTo } from '../src/utils/mindMap';
 import { matchesFrequency, FREQ_TABS } from '../src/utils/taskFrequency';
 import { pathNodes, mapHeight, segmentPath, segmentControls, trailPoint, starsFor, MAP_W } from '../src/utils/routinePath';
 import { parseStamp, fmtDay, dayKey as vehDayKey } from '../src/utils/vehicleDates';
@@ -999,6 +999,71 @@ function vehicleTests() {
     eq('layers: path is cut where a link no longer exists', layerPath(map, ['R2', 'A', 'C']), ['R2']);
     eq('layers: path is cut at a deleted node', layerPath({ ...map, nodes: map.nodes.filter((n: any) => n.id !== 'B') }, ['R1', 'B', 'C']), ['R1']);
     eq('layers: empty map has no level 1', layerRoots({ nodes: [], links: [] }), []);
+
+    // ---- closed loops: the drill-down must stop, whatever the shape
+    const mk = (ids: string[], links: string[]): any => ({
+      nodes: ids.map((id, i) => node(id, (i % 4) * 130, Math.floor(i / 4) * 90)),
+      links: links.map((l) => { const [from, to] = l.split('>'); return { from, to }; }),
+    });
+    const walk = (m: any) => { // every trail a person could open by tapping, and the deepest one
+      let deepest = 0, trails = 0; const seen = new Set<string>();
+      const go = (trail: string[]) => {
+        trails++; deepest = Math.max(deepest, trail.length);
+        if (trails > 200000) throw new Error('drill-down does not end');
+        for (const id of layerStep(m, trail).kids) { seen.add(id); go([...trail, id]); }
+      };
+      go([]);
+      return { deepest, seen, trails };
+    };
+    // 1. a two-node loop under a top node
+    let m = mk(['R', 'A', 'B'], ['R>A', 'A>B', 'B>A']);
+    eq('loop 1: under B, A is a way back and not level 4', [layerStep(m, ['R', 'A', 'B']).kids, layerStep(m, ['R', 'A', 'B']).back], [[], [{ id: 'A', at: 1 }]]);
+    eq('loop 1: A card says one below with a loop; B says it loops back', [layerCard(m, ['R'], 'A'), layerCard(m, ['R', 'A'], 'B')], [{ below: 1, loops: 0 }, { below: 0, loops: 1 }]);
+    // 2. nothing above the loop at all
+    m = mk(['X', 'Y'], ['X>Y', 'Y>X']);
+    eq('loop 2: a pure loop opens at one node and ends after one step', [layerRoots(m), walk(m).deepest], [['X'], 2]);
+    eq('loop 2: the loop is listed once, in walking order', layerLoops(m), [['X', 'Y']]);
+    // 3. a longer ring with a tail leaving it
+    m = mk(['R', 'A', 'B', 'C', 'D'], ['R>A', 'A>B', 'B>C', 'C>A', 'C>D']);
+    eq('loop 3: from C, D opens and A is a way back', [layerStep(m, ['R', 'A', 'B', 'C']).kids, layerStep(m, ['R', 'A', 'B', 'C']).back.map((b) => b.id)], [['D'], ['A']]);
+    eq('loop 3: every node is still reachable', [...walk(m).seen].sort(), ['A', 'B', 'C', 'D', 'R']);
+    eq('loop 3: the ring is one loop of A, B, C', layerLoops(m), [['A', 'B', 'C']]);
+    // 4. two loops sharing a node (figure of eight)
+    m = mk(['A', 'B', 'C'], ['A>B', 'B>A', 'A>C', 'C>A']);
+    eq('loop 4: figure of eight is one group and ends', [layerLoops(m).length, layerLoops(m)[0].length, walk(m).deepest <= 3], [1, 3, true]);
+    // 5. a ring entered from two different tops
+    m = mk(['R1', 'R2', 'A', 'B', 'C'], ['R1>A', 'R2>C', 'A>B', 'B>C', 'C>A']);
+    eq('loop 5: both tops start level 1 and the ring is reachable from each', [layerRoots(m), walk(m).seen.size], [['R1', 'R2'], 5]);
+    // 6. everything linked to everything
+    m = mk(['A', 'B', 'C', 'D'], ['A>B', 'A>C', 'A>D', 'B>A', 'B>C', 'B>D', 'C>A', 'C>B', 'C>D', 'D>A', 'D>B', 'D>C']);
+    eq('loop 6: a fully linked group never goes deeper than its size', walk(m).deepest <= 4, true);
+    // 7. a loop beside a separate tree, and a node that is in a loop and also under a top node
+    m = mk(['T', 'T1', 'T2', 'P', 'Q', 'S'], ['T>T1', 'T>T2', 'P>Q', 'Q>P', 'T2>P', 'S>Q']);
+    eq('loop 7: tops are T and S; the loop is reached from T through T2', [layerRoots(m), layerTrailTo(m, 'P')], [['T', 'S'], ['T', 'T2', 'P']]);
+    eq('loop 7: jumping to Q finds its shortest way down', layerTrailTo(m, 'Q'), ['S', 'Q']);
+    // 8. stored self-link and a link to a deleted node are ignored
+    m = mk(['A', 'B'], ['A>A', 'A>B', 'A>GONE']);
+    eq('loop 8: a self link is not a loop, a dangling link is not a child', [layerLoops(m), layerChildren(m, 'A'), layerStep(m, ['A']).back], [[], ['B'], []]);
+    // 9. a path that was valid but now repeats a node is cut
+    m = mk(['A', 'B'], ['A>B', 'B>A']);
+    eq('loop 9: a repeated node ends the path', layerPath(m, ['A', 'B', 'A']), ['A', 'B']);
+    // 10. random messy maps: it always ends, never deeper than the number of nodes, and nothing is lost
+    let seed = 7; const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    let allFine = true;
+    for (let round = 0; round < 60; round++) {
+      const n = 3 + Math.floor(rand() * 5);
+      const ids = Array.from({ length: n }, (_, i) => `n${i}`);
+      const links: string[] = [];
+      for (const a of ids) for (const b of ids) if (a !== b && rand() < 0.28) links.push(`${a}>${b}`);
+      const mm = mk(ids, links);
+      const w = walk(mm);
+      const roots = layerRoots(mm);
+      const reach = new Set<string>(roots);
+      // every node must be found as a top node or somewhere below one
+      for (const id of ids) if (!reach.has(id) && !w.seen.has(id)) allFine = false;
+      if (w.deepest > n) allFine = false;
+    }
+    eq('loops: 60 random tangled maps all end, stay shallow and lose no node', allFine, true);
   }
   const mk = (recurrence: any, type = 'recurring', extra: any = {}) => ({ id: 'x', title: 't', type, recurrence, tags: [], status: 'pending', ...extra }) as any;
   const cases: Array<[string, any, string[]]> = [

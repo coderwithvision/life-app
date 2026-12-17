@@ -777,6 +777,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
             onPath={setLayerTrail}
             onEdit={(id) => { setSelectedId(id); setEditId(id); }}
             onAdd={addInLayer}
+            onJump={(id) => setLayerTrail(MM.layerTrailTo(dataRef.current, id).slice(0, -1))}
             tone={(c) => (TONE[c] || TONE.slate).bg}
             status={saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : 'Not saved'}
           />

@@ -95,3 +95,6 @@ createRoot(document.getElementById('root')!).render(
     <UpdateBanner />
   </StrictMode>,
 );
+
+// Tells the white-page guard in index.html that the app drew something.
+setTimeout(() => { if (document.getElementById('root')?.childElementCount) (window as any).__lifeBooted = true; }, 3000);

@@ -81,6 +81,37 @@
         };
       })();
     </script>
+
+    <script>
+      // If the app shows nothing (a white page), say why on the screen instead of staying blank.
+      (function() {
+        var notes = [];
+        var shown = false;
+        function rootEmpty() { var r = document.getElementById('root'); return !r || r.childElementCount === 0; }
+        function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+        function show(why) {
+          if (shown || window.__lifeBooted || !rootEmpty()) return;
+          shown = true;
+          var d = document.createElement('div');
+          d.setAttribute('style', 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:#fff;color:#111;padding:28px 20px;font:15px/1.45 system-ui,sans-serif;overflow:auto');
+          d.innerHTML = '<h2 style="margin:0 0 8px;font-size:20px">The app did not start</h2>' +
+            '<p style="margin:0 0 12px">Close the app completely (swipe it away) and open it again: it opens the previous version. If you see this again, send a screenshot of this page.</p>' +
+            '<pre style="white-space:pre-wrap;word-break:break-word;font-size:12px;background:#f1f5f9;border-radius:10px;padding:12px">' + esc(why + '\n' + notes.join('\n') + '\n' + navigator.userAgent + '\n' + location.href) + '</pre>' +
+            '<button style="font-size:16px;padding:12px 20px;border-radius:12px;border:0;background:#0f172a;color:#fff" onclick="location.reload()">Try again</button>';
+          (document.body || document.documentElement).appendChild(d);
+        }
+        window.addEventListener('error', function(e) {
+          var t = e.target;
+          if (t && t !== window && (t.src || t.href)) notes.push('Could not load ' + (t.src || t.href));
+          else notes.push((e.message || 'Error') + (e.filename ? ' (' + String(e.filename).split('/').pop() + ':' + e.lineno + ')' : ''));
+          setTimeout(function() { show('A script failed.'); }, 2500);
+        }, true);
+        window.addEventListener('unhandledrejection', function(e) {
+          var r = e.reason; notes.push('Promise: ' + ((r && (r.message || r.code)) || r));
+        });
+        setTimeout(function() { show('Nothing appeared after 12 seconds.'); }, 12000);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -161,7 +161,16 @@ async function downloadAndUnpack(version: string, url: string): Promise<void> {
   for (const name of names) {
     i += 1;
     setStatus(`Unpacking ${version}: file ${i} of ${names.length}…`);
-    await writeChunks(`${root}/${name}`, await zip.files[name].async('base64'));
+    const b64 = await zip.files[name].async('base64');
+    const want = (b64.length / 4) * 3 - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0);
+    // write, then ask the phone how big the file really is; a short or long file (a broken write) gets one more try, then stops the update
+    for (let attempt = 1; ; attempt++) {
+      await writeChunks(`${root}/${name}`, b64);
+      const st = await Filesystem.stat({ path: `${root}/${name}`, directory: Directory.Data });
+      if (Number(st.size) === want) break;
+      if (attempt >= 2) throw new Error(`${name} was saved as ${st.size} bytes instead of ${want}`);
+      setStatus(`Unpacking ${version}: ${name} came out the wrong size, writing it again…`);
+    }
   }
   await Filesystem.stat({ path: `${root}/index.html`, directory: Directory.Data }); // throws if it did not land
 }

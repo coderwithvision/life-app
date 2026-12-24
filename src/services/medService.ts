@@ -107,13 +107,15 @@ export async function saveMedEdit(old: Med, patch: EditPatch, today: string): Pr
   const userId = uidOrThrow();
   if (patch.name !== undefined && !cleanName(patch.name)) throw new Error('Please type the medicine name');
   if (patch.slots && !patch.slots.length) throw new Error('Please choose when it is taken');
-  const plan = planEdit(old, patch, today);
+  // A new first day is applied to this version itself, before anything else is decided.
+  const since = patch.since && /^\d{4}-\d{2}-\d{2}$/.test(patch.since) && patch.since !== old.since ? patch.since : undefined;
+  const plan = planEdit(since ? { ...old, since } : old, patch, today);
   if (plan.kind === 'inplace') {
-    await updateDoc(doc(db, MEDS, old.id), clean({ userId, ...plan.update, until: patch.until === null ? deleteField() : patch.until }));
+    await updateDoc(doc(db, MEDS, old.id), clean({ userId, ...plan.update, since, until: patch.until === null ? deleteField() : patch.until }));
     return;
   }
   const batch = writeBatch(db);
-  batch.update(doc(db, MEDS, old.id), { userId, until: plan.closeUntil });
+  batch.update(doc(db, MEDS, old.id), clean({ userId, until: plan.closeUntil, since }));
   batch.set(doc(collection(db, MEDS)), clean({ userId, ...plan.create, until: patch.until || undefined }));
   await batch.commit();
 }

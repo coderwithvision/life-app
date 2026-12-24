@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Share2 } from 'lucide-react';
-import { addDays, buildReport, daysBetween, fmtDayLong, fmtHHMM, reportCsv, reportText, type Med, type MedSettings, type Person, type Report } from '../utils/medLogic';
+import { addDays, buildReport, daysBetween, fmtDayLong, fmtHHMM, reportSheet, reportText, type Med, type MedSettings, type Person, type Report } from '../utils/medLogic';
 import { loadLogs } from '../services/medService';
 import { saveFile } from '../lib/saveFile';
+import { makeXlsx } from '../lib/xlsxLite';
 import { BIG_INPUT, LABEL, toneOf } from './medUi';
 
 const MAX_DAYS = 366;
@@ -56,13 +57,16 @@ export function MedicineReport({ person, people, onPerson, meds, settings, today
     return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]));
   }, [report, onlyMissed]);
 
-  const share = async (kind: 'txt' | 'csv') => {
+  const share = async (kind: 'txt' | 'xlsx') => {
     if (!report) return;
     setBusy(kind);
     try {
       const name = `medicines_${safeName(person.name)}_${from}_to_${to}.${kind}`;
-      const text = kind === 'csv' ? reportCsv(person.name, report) : reportText(person.name, report);
-      await saveFile(name, new Blob([text], { type: kind === 'csv' ? 'text/csv' : 'text/plain' }), kind === 'csv' ? 'text/csv' : 'text/plain');
+      if (kind === 'xlsx') {
+        await saveFile(name, makeXlsx(reportSheet(person.name, report, settings), 'Medicines'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      } else {
+        await saveFile(name, new Blob([reportText(person.name, report)], { type: 'text/plain' }), 'text/plain');
+      }
     } catch (e: any) { setErr(e?.message || 'Could not save the file'); }
     setBusy('');
   };
@@ -119,7 +123,7 @@ export function MedicineReport({ person, people, onPerson, meds, settings, today
           {report.rows.length > 0 && (
             <div className="grid grid-cols-2 gap-2.5">
               <button disabled={!!busy} onClick={() => share('txt')} className="h-16 rounded-2xl bg-slate-900 text-white text-[18px] font-black flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98] transition"><Share2 size={22} /> Share report</button>
-              <button disabled={!!busy} onClick={() => share('csv')} className="h-16 rounded-2xl bg-white border-2 border-slate-900 text-slate-900 text-[18px] font-black flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98] transition"><Download size={22} /> Spreadsheet</button>
+              <button disabled={!!busy} onClick={() => share('xlsx')} className="h-16 rounded-2xl bg-white border-2 border-slate-900 text-slate-900 text-[18px] font-black flex items-center justify-center gap-2 disabled:opacity-50 active:scale-[0.98] transition"><Download size={22} /> Spreadsheet</button>
             </div>
           )}
 

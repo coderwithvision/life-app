@@ -126,13 +126,19 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
     if (!cleanName(name)) { setErr('Please type the medicine name.'); return; }
     if (!slots.length) { setErr('Please choose when it is taken.'); return; }
     if (until && until < since) { setErr('The last day cannot be before the first day.'); return; }
+    if (med) {
+      // an earlier version of the same medicine must have ended before this one starts
+      const before = personMeds.filter((m) => m.groupId === med.groupId && m.id !== med.id && m.since < med.since).map((m) => m.until || m.since);
+      const lastEnd = before.sort().pop();
+      if (lastEnd && since <= lastEnd) { setErr(`This medicine's earlier timings run until ${lastEnd}, so the first day must be after that.`); return; }
+    }
     setBusy(true);
     try {
       if (!med) {
         await addMed({ personId: person.id, name, dose, slots, days, since, until: until || undefined, note });
         toast(`${cleanName(name)} added for ${person.name}`);
       } else {
-        await saveMedEdit(med, { name, dose, slots, days, note, until: until || null }, today);
+        await saveMedEdit(med, { name, dose, slots, days, note, since, until: until || null }, today);
         toast(timingWillChange ? 'Saved. The new timings start today; the past is kept.' : 'Saved');
       }
       onClose();
@@ -263,7 +269,7 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className={LABEL}>First day</label>
-          <input type="date" value={since} disabled={!!med} onChange={(e) => e.target.value && setSince(e.target.value)} className={`${BIG_INPUT} disabled:bg-slate-100`} />
+          <input type="date" value={since} onChange={(e) => e.target.value && setSince(e.target.value)} className={BIG_INPUT} />
         </div>
         <div>
           <label className={LABEL}>Last day <span className="font-semibold text-slate-500">(optional)</span></label>

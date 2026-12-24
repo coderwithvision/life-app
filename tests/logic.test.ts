@@ -1087,8 +1087,19 @@ function vehicleTests() {
     eq('meds report: percent is taken out of those that were due', [statin.percent, anti.percent], [Math.round((3 / 16) * 100), 80]);
     eq('meds report: totals add up', [rep.totals.scheduled, rep.totals.taken + rep.totals.missed + rep.totals.pending], [rep.rows.length, rep.rows.length]);
     eq('meds report: a range in the future stops at today', Med.buildReport([v2], {}, '2026-12-24', '2027-01-31', at(23, 0), S).rows.every((r) => r.day <= '2026-12-24'), true);
-    const csv = Med.reportCsv('Mum, "Amma"', Med.buildReport([mk({ name: 'Vit "D", 60k' })], {}, '2026-12-23', '2026-12-23', at(9), S));
-    eq('meds report: csv quotes commas and quotes', csv.split('\n')[1], '"2026-12-23","Mum, ""Amma""","Vit ""D"", 60k","500 mg","After breakfast","Missed",""');
+    // the register-style sheet
+    const sh = Med.reportSheet('Mum, "Amma"', Med.buildReport([mk({ id: 'a', groupId: 'ga', name: 'Aspirin', dose: '75 mg', slots: ['after_dinner', 'after_breakfast'] }), v1, v2, mk({ id: 'c', groupId: 'gc', name: 'Thyroxine', dose: '50 mcg', slots: ['empty'] })], { '2026-12': { [Med.entryKey('2026-12-09', 'ga', 'after_breakfast')]: '08:30', [Med.entryKey('2026-12-10', 'gx', 'after_dinner')]: '21:00' } }, '2026-12-08', '2026-12-11', new Date(2026, 11, 24, 10, 0), S), S);
+    const txt = (r: number) => sh.rows[r].map((x) => x.v);
+    eq('sheet: A1 is the person, B1 the period', [sh.rows[0][0].v, sh.rows[0][1].v], ['Mum, "Amma"', '8 Dec 2026\nto 11 Dec 2026']);
+    eq('sheet: row 1 has each medicine and dose over its timings, row 2 the timings (in order of the day)', [txt(0).slice(2), txt(1)], [['Aspirin\n75 mg', '', 'Statin\n10 mg → 20 mg', 'Thyroxine\n50 mcg'], ['Date', 'Day', 'After breakfast', 'After dinner', 'After dinner', 'Empty stomach']]);
+    eq('sheet: a medicine with two timings is one merged header', sh.merges, [{ r1: 0, c1: 2, r2: 0, c2: 3 }]);
+    eq('sheet: one row per date, with the weekday', [txt(2).slice(0, 2), txt(5).slice(0, 2), sh.rows.length], [['8 Dec 2026', 'Tue'], ['11 Dec 2026', 'Fri'], 4 + 2 + 2]);
+    eq('sheet: only a tick or a cross, empty when not due', [txt(3).slice(2), txt(4).slice(2)], [['✓', '✗', '✗', '✗'], ['✗', '✗', '✓', '✗']]);
+    eq('sheet: counts at the bottom', [txt(6), txt(7)], [['Taken', '', '1', '0', '1', '0'], ['Missed', '', '3', '4', '3', '4']]);
+    eq('sheet: header, date and symbol cells are told apart for styling', [sh.rows[0][2].kind, sh.rows[1][2].kind, sh.rows[2][0].kind, sh.rows[3][2].kind, sh.rows[2][3].kind], ['med', 'sub', 'date', 'tick', 'cross']);
+    const sc = [Med.sheetCsv(sh)];
+    eq('sheet csv: quoted, and the merged header is repeated', [sc[0].startsWith('\uFEFF"Mum, ""Amma"""'), sc[0].includes('"Aspirin\n75 mg","Aspirin\n75 mg"')], [true, true]);
+    eq('sheet: an empty period gives just the two header rows', Med.reportSheet('X', Med.buildReport([], {}, '2026-12-01', '2026-12-02', at(9), S), S).rows.length, 2 + 2);
     eq('meds report: text names the person and the missed doses', Med.reportText('Mum', rep).includes('Medicine report for Mum') && Med.reportText('Mum', rep).includes('MISSED'), true);
 
     eq('meds: name suggestions favour what is used most', Med.suggestMedNames([mk({ name: 'Aspirin' }), mk({ name: 'aspirin' }), mk({ name: 'Amlodipine' }), mk({ name: 'Calcium' })], 'a'), ['Aspirin', 'Amlodipine', 'Calcium']);

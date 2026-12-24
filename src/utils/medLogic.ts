@@ -119,7 +119,7 @@ export function activeOn(m: Med, day: string): boolean {
 
 export const isCurrent = (m: Med, today: string): boolean => !m.until || (m.until >= today && m.until >= m.since);
 
-export interface EditPatch { name?: string; dose?: string; slots?: string[]; days?: number[]; note?: string; until?: string | null }
+export interface EditPatch { since?: string; name?: string; dose?: string; slots?: string[]; days?: number[]; note?: string; until?: string | null }
 
 const sameSet = (a: (string | number)[] = [], b: (string | number)[] = []) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 const normDays = (d?: number[]) => (d && d.length && d.length < 7 ? [...d].sort() : []);
@@ -261,7 +261,7 @@ export function focusSlot(groups: SlotGroup[]): string | null {
 
 export interface ReportRow { day: string; groupId: string; name: string; dose: string; slot: string; slotLabel: string; status: Status | 'extra'; at?: string }
 export interface MedSummary { groupId: string; name: string; dose: string; scheduled: number; taken: number; missed: number; pending: number; percent: number | null }
-export interface Report { from: string; to: string; rows: ReportRow[]; perMed: MedSummary[]; totals: { scheduled: number; taken: number; missed: number; pending: number; percent: number | null } }
+export interface Report { from: string; to: string; through: string; rows: ReportRow[]; perMed: MedSummary[]; totals: { scheduled: number; taken: number; missed: number; pending: number; percent: number | null } }
 
 const pct = (taken: number, missed: number): number | null => (taken + missed > 0 ? Math.round((taken / (taken + missed)) * 100) : null);
 
@@ -307,17 +307,91 @@ export function buildReport(meds: Med[], logs: MonthLogs, from: string, to: stri
   const perMed = [...per.values()].map((s) => ({ ...s, percent: pct(s.taken, s.missed) })).sort((a, b) => a.name.localeCompare(b.name));
   const totals = perMed.reduce((t, s) => ({ scheduled: t.scheduled + s.scheduled, taken: t.taken + s.taken, missed: t.missed + s.missed, pending: t.pending + s.pending, percent: null as number | null }), { scheduled: 0, taken: 0, missed: 0, pending: 0, percent: null as number | null });
   totals.percent = pct(totals.taken, totals.missed);
-  return { from, to, rows, perMed, totals };
+  return { from, to, through: last, rows, perMed, totals };
 }
 
 const q = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
-const STATUS_WORD: Record<ReportRow['status'], string> = { taken: 'Taken', extra: 'Taken', missed: 'Missed', due: 'Pending', later: 'Pending' };
 
-export function reportCsv(personName: string, r: Report): string {
-  const head = ['Date', 'Person', 'Medicine', 'Dose', 'Time of day', 'Status', 'Marked at'];
-  const lines = [head.join(',')];
-  for (const x of r.rows) lines.push([x.day, personName, x.name, x.dose, x.slotLabel, STATUS_WORD[x.status], x.at || ''].map(q).join(','));
-  return lines.join('\n') + '\n';
+// ---------------------------------------------------------------- the report as a sheet
+
+export type CellKind = 'name' | 'period' | 'med' | 'sub' | 'date' | 'day' | 'tick' | 'cross' | 'blank' | 'foot' | 'footlabel';
+export interface SheetCell { v: string; kind: CellKind }
+export interface Sheet {
+  rows: SheetCell[][];
+  merges: { r1: number; c1: number; r2: number; c2: number }[]; // 0-based, inclusive
+  widths: number[];
+  freezeRows: number;
+  freezeCols: number;
+}
+
+export const TICK = '✓';
+export const CROSS = '✗';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** "24 Dec 2026", the same in every language so a shared sheet reads the same everywhere. */
+export const sheetDate = (s: string): string => `${Number(s.slice(8, 10))} ${MONTHS[Number(s.slice(5, 7)) - 1]} ${s.slice(0, 4)}`;
+
+/**
+ * The report laid out like a register. Row 1: the person's name (A1), the period (B1), then each medicine's name and dose spread over
+ * its timings. Row 2: "Date", "Day", then the timing under each medicine (After breakfast, After dinner...). Then one row per
+ * date with only a tick (taken) or a cross (missed). A dose that was not due, or is still to come, is left empty.
+ */
+export function reportSheet(personName: string, r: Report, settings: MedSettings): Sheet {
+  const order = allSlots(settings.customSlots).map((x) => x.id);
+  const rank = (slot: string) => { const i = order.indexOf(slot); return i < 0 ? order.length : i; };
+
+  // columns: medicines by name, each with the timings it had in this period (in order of the day)
+  const groups: { groupId: string; name: string; doses: string[]; slots: string[]; labels: Record<string, string> }[] = [];
+  for (const m of r.perMed) {
+    const mine = r.rows.filter((x) => x.groupId === m.groupId);
+    const doses: string[] = [];
+    for (const x of mine) if (x.dose && !doses.includes(x.dose)) doses.push(x.dose);
+    const slots = [...new Set(mine.map((x) => x.slot))].sort((a, b) => rank(a) - rank(b) || slotMinutes(a, settings) - slotMinutes(b, settings));
+    const labels: Record<string, string> = {};
+    for (const x of mine) labels[x.slot] = x.slotLabel;
+    groups.push({ groupId: m.groupId, name: m.name, doses: doses.length ? doses : [m.dose].filter(Boolean), slots, labels });
+  }
+  const cols = groups.flatMap((g) => g.slots.map((slot) => ({ g, slot })));
+  const cell = (v: string, kind: CellKind): SheetCell => ({ v, kind });
+
+  const row1: SheetCell[] = [cell(personName, 'name'), cell(`${sheetDate(r.from)}\nto ${sheetDate(r.to)}`, 'period')];
+  const row2: SheetCell[] = [cell('Date', 'sub'), cell('Day', 'sub')];
+  const merges: Sheet['merges'] = [];
+  let c = 2;
+  for (const g of groups) {
+    const head = `${g.name}${g.doses.length ? `\n${g.doses.join(' → ')}` : ''}`;
+    g.slots.forEach((slot, i) => { row1.push(cell(i === 0 ? head : '', 'med')); row2.push(cell(g.labels[slot] || slotLabel(slot, settings.customSlots), 'sub')); });
+    if (g.slots.length > 1) merges.push({ r1: 0, c1: c, r2: 0, c2: c + g.slots.length - 1 });
+    c += g.slots.length;
+  }
+
+  const byKey = new Map<string, ReportRow['status']>();
+  for (const x of r.rows) byKey.set(`${x.day}|${x.groupId}|${x.slot}`, x.status);
+  const body: SheetCell[][] = [];
+  const taken = cols.map(() => 0), missed = cols.map(() => 0);
+  for (const day of daysBetween(r.from, r.through < r.to ? r.through : r.to)) {
+    const line: SheetCell[] = [cell(sheetDate(day), 'date'), cell(WEEK[weekdayOf(day)], 'day')];
+    cols.forEach((col, i) => {
+      const st = byKey.get(`${day}|${col.g.groupId}|${col.slot}`);
+      if (st === 'taken' || st === 'extra') { line.push(cell(TICK, 'tick')); taken[i]++; }
+      else if (st === 'missed') { line.push(cell(CROSS, 'cross')); missed[i]++; }
+      else line.push(cell('', 'blank'));
+    });
+    body.push(line);
+  }
+  const foot = (label: string, n: number[]): SheetCell[] => [cell(label, 'footlabel'), cell('', 'footlabel'), ...n.map((x) => cell(String(x), 'foot'))];
+  const rows = [row1, row2, ...body];
+  if (body.length && cols.length) rows.push(foot('Taken', taken), foot('Missed', missed));
+  const widths = [15, 14, ...cols.map(() => 15)];
+  return { rows, merges, widths, freezeRows: 2, freezeCols: 2 };
+}
+
+/** The same sheet as comma-separated text (merged headers are repeated so every column still says which medicine it is). */
+export function sheetCsv(sh: Sheet): string {
+  const spans = new Map<number, string>();
+  for (const m of sh.merges) for (let c = m.c1 + 1; c <= m.c2; c++) spans.set(c, sh.rows[m.r1][m.c1].v);
+  const out = sh.rows.map((row, r) => row.map((x, c) => q(r === 0 && spans.has(c) ? spans.get(c)! : x.v)).join(','));
+  return '\uFEFF' + out.join('\n') + '\n';
 }
 
 export const fmtDayLong = (s: string): string => parseDay(s).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });

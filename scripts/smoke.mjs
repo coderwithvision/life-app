@@ -11,6 +11,10 @@ page.on('pageerror', (e) => errors.push(`PAGE ERROR: ${e.message}\n${(e.stack ||
 page.on('console', (m) => { if (m.type() === 'error') errors.push(`console.error: ${m.text().slice(0, 400)}`); });
 page.on('requestfailed', (r) => { if (/\.(js|css)(\?|$)/.test(r.url())) errors.push(`FAILED TO LOAD: ${r.url()}`); });
 
+if (process.env.NATIVE) {
+  // pretend to be inside the Android app: Capacitor decides "native" from this object; native calls simply never answer
+  await page.evaluateOnNewDocument(() => { window.androidBridge = { postMessage() {} }; });
+}
 await page.evaluateOnNewDocument(() => {
   try {
     localStorage.setItem('life_app_user_session', JSON.stringify({ uid: 'smoke-user', email: 's@example.com', displayName: 'Smoke', photoURL: null, lastLoginAt: new Date().toISOString(), isActive: true }));

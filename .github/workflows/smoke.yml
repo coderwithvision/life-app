@@ -21,10 +21,13 @@ jobs:
           (cd dist && python3 -m http.server 4173 >/dev/null 2>&1 &)
           sleep 2
           node scripts/smoke.mjs http://localhost:4173/ 2>&1 | tee smoke.log
+          echo '=========== AS THE PHONE APP (native stub) ==========='
+          mkdir -p native && cd native && NATIVE=1 node ../scripts/smoke.mjs http://localhost:4173/ 2>&1 | tee ../smoke-native.log
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: smoke
           path: |
-            smoke.log
+            smoke*.log
             smoke-*.png
+            native/smoke-*.png

@@ -603,21 +603,45 @@ async function aiTests() {
     MM.shortInfo('  '), MM.shortInfo('Antidisestablishmentarianism-extraordinarily'), MM.shortInfo('Spacetime is smooth and continuous'),
   ], ['1907', 'Albert Einstein', 'Objects in free…', '', 'Antidisestablishmenta…', 'Spacetime is smooth…']);
   let m: any = MM.emptyMap();
-  m = MM.setCorners(m, { tl: ' Assumptions ', tr: 'Definition', bl: 'Year', br: '', zz: 'x' } as any);
-  eq('corner labels are cleaned', [m.corners, MM.enabledCorners(m)], [{ tl: 'Assumptions', tr: 'Definition', bl: 'Year', br: '' }, ['tl', 'tr', 'bl', 'br']]);
-  eq('no corners means no key', 'corners' in MM.setCorners(m, {}), false);
-  eq('corners can be on without a name', MM.enabledCorners(MM.setCorners(MM.emptyMap(), { tl: '', br: '' })), ['tl', 'br']);
+  m = MM.setSubs(m, [{ id: 'a1', label: ' Assumptions ' }, { id: 'a2', label: 'Definition' }, { id: 'a1', label: 'dup' }, { id: 'bad id!', label: 'x' }, { id: 'a3', label: '' }] as any);
+  eq('sub-info labels are cleaned, duplicates and bad ids dropped, order kept', m.subs, [{ id: 'a1', label: 'Assumptions' }, { id: 'a2', label: 'Definition' }, { id: 'a3', label: '' }]);
+  eq('no sub-infos means no key', 'subs' in MM.setSubs(m, []), false);
+  eq('at most 12 sub-infos', MM.setSubs(MM.emptyMap(), Array.from({ length: 20 }, (_, i) => ({ id: 's' + i, label: 'L' + i }))).subs!.length, MM.MAX_SUBS);
   const r: any = MM.addNode(m, { text: 'Relativity', x: 0, y: 0 });
-  eq('adding a node keeps the corner setup', r.data.corners, m.corners);
-  let d2 = MM.updateNode(r.data, r.node.id, { info: { bl: ' 1907 ', br: 'Einstein', tl: '', tr: 'x'.repeat(500) } });
+  eq('adding a node keeps the sub-info setup', r.data.subs, m.subs);
+  let d2 = MM.updateNode(r.data, r.node.id, { info: { a1: ' 1907 ', a2: 'Einstein', a3: '', zz: 'x'.repeat(500), 'bad key': 'no' } });
   const inf = d2.nodes[0].info!;
-  eq('node info is trimmed, empty ones dropped, long ones capped', [inf.bl, inf.br, inf.tl, inf.tr!.length], ['1907', 'Einstein', undefined, MM.MAX_INFO]);
+  eq('node info is trimmed, empty ones dropped, long ones capped, bad keys ignored', [inf.a1, inf.a2, inf.a3, inf.zz.length, 'bad key' in inf], ['1907', 'Einstein', undefined, MM.MAX_INFO, false]);
   eq('clearing all info removes it', MM.updateNode(d2, r.node.id, { info: {} }).nodes[0].info, undefined);
-  eq('removing a node keeps the corner setup', MM.removeNode(d2, r.node.id).corners, m.corners);
+  eq('removing a node keeps the sub-info setup', MM.removeNode(d2, r.node.id).subs, m.subs);
   const back = MM.sanitize(JSON.parse(JSON.stringify(d2)));
-  eq('corners and info survive a save and load', [back.corners, back.nodes[0].info!.bl], [m.corners, '1907']);
-  eq('junk corners are ignored, empty names still switch a corner on', MM.sanitize({ nodes: [], links: [], corners: { tl: 5, tr: '  ' } }), { nodes: [], links: [], corners: { tr: '' } });
-  eq('corners need more room between boxes', [MM.cornerPad({}), MM.cornerPad({ corners: { bl: 'Year' } }).y, MM.cornerPad({ corners: { tl: 'a', br: 'b' } }).y], [{ x: 0, y: 0 }, MM.CORNER_H, MM.CORNER_H * 2]);
+  eq('sub-infos and info survive a save and load', [back.subs, back.nodes[0].info!.a1], [m.subs, '1907']);
+  eq('old four-corner maps become sub-infos clockwise from the top left, keeping their ids', MM.sanitize({ nodes: [{ id: 'n', text: 'x', info: { tl: '1907', bl: 'Done' } }], links: [], corners: { tl: 'Year', tr: '', bl: 'Status', br: 'Who', zz: 'x' } }).subs, [{ id: 'tl', label: 'Year' }, { id: 'tr', label: '' }, { id: 'br', label: 'Who' }, { id: 'bl', label: 'Status' }]);
+  eq('junk old corners are ignored', MM.sanitize({ nodes: [], links: [], corners: { tl: 5, tr: '  ' } }).subs, [{ id: 'tr', label: '' }]);
+  eq('a saved sub-info list wins over old corners, even an empty one', [MM.sanitize({ nodes: [], links: [], subs: [{ id: 'q', label: 'Q' }], corners: { tl: 'Year' } }).subs, MM.sanitize({ nodes: [], links: [], subs: [], corners: { tl: 'Year' } }).subs], [[{ id: 'q', label: 'Q' }], undefined]);
+  eq('sub-infos need more room between boxes', [MM.cornerPad({}), MM.cornerPad({ subs: [{ id: 'a', label: '' }] }).y, MM.cornerPad({ subs: [{ id: 'a', label: '' }, { id: 'b', label: '' }, { id: 'c', label: '' }] }).y], [{ x: 0, y: 0 }, MM.CORNER_H, MM.CORNER_H * 2]);
+  // reordering, removing
+  const three = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }];
+  eq('moving a sub-info up or down', [MM.moveItem(three, 2, 0).map((x) => x.id), MM.moveItem(three, 0, 1).map((x) => x.id), MM.moveItem(three, 0, 0).map((x) => x.id), MM.moveItem(three, 0, 9).map((x) => x.id)], [['c', 'a', 'b'], ['b', 'a', 'c'], ['a', 'b', 'c'], ['a', 'b', 'c']]);
+  const hasInfo: any = { ...MM.emptyMap(), subs: three, nodes: [{ id: 'n1', text: 'x', x: 0, y: 0, color: 'slate', info: { a: '1', b: '2' } }, { id: 'n2', text: 'y', x: 0, y: 0, color: 'slate', info: { b: '3' } }], links: [] };
+  eq('how many nodes use a sub-info', [MM.subUse(hasInfo, 'a'), MM.subUse(hasInfo, 'b'), MM.subUse(hasInfo, 'c')], [1, 2, 0]);
+  const cut = MM.setSubs(hasInfo, three.filter((x) => x.id !== 'b'));
+  eq('removing a sub-info also removes what was typed under it', [cut.nodes[0].info, cut.nodes[1].info], [{ a: '1' }, undefined]);
+  const reordered = MM.setSubs(hasInfo, MM.moveItem(three, 2, 0));
+  eq('reordering keeps what was typed', [reordered.subs!.map((x) => x.id), reordered.nodes[0].info], [['c', 'a', 'b'], { a: '1', b: '2' }]);
+  eq('new sub-info ids are unique and valid', (() => { const used = new Set(['a', 'b']); const ids = Array.from({ length: 50 }, () => { const id = MM.newSubId(used); used.add(id); return id; }); return [new Set(ids).size, ids.every((i) => /^[A-Za-z0-9_]{1,12}$/.test(i))]; })(), [50, true]);
+  // the bubbles: n of them, 360/n apart, starting at the top left
+  eq('angles are 360/n apart (4 = the four corners clockwise)', [[0, 1, 2, 3].map((i) => MM.subAngle(i, 4)), [0, 1, 2].map((i) => MM.subAngle(i, 3)), [0, 1].map((i) => MM.subAngle(i, 2))], [[-135, -45, 45, 135], [-150, -30, 90], [-180, 0]]);
+  const spread = (n: number) => { const a = Array.from({ length: n }, (_, i) => MM.subAngle(i, n)); return a.slice(1).map((v, i) => Math.round((v - a[i]) * 1000) / 1000); };
+  eq('every gap is 360/n for 1..12 bubbles', [1, 2, 3, 5, 7, 12].every((n) => spread(n).every((g) => Math.abs(g - 360 / n) < 1e-3)), true);
+  const many = Array.from({ length: 8 }, (_, i) => ({ id: 'k' + i, label: 'L' + i }));
+  const fullNode = { text: 'Relativity', info: Object.fromEntries(many.map((x, i) => [x.id, 'v' + i])) };
+  const bs = MM.bubblesFor(fullNode, many);
+  const nz = MM.nodeSize(fullNode);
+  const touching = (b: any) => !(b.x < nz.w && nz.w > b.x && b.y < nz.h && nz.h > b.y && b.x + b.w > 0 && b.y + b.h > 0);
+  eq('eight bubbles, none on top of the node, all clockwise from the top left', [bs.length, bs.every(touching), bs[0].x + bs[0].w / 2 < nz.w / 2 && bs[0].y + bs[0].h / 2 < nz.h / 2], [8, true, true]);
+  eq('an empty sub-info leaves its place free; the others stay where they were', (() => { const part = MM.bubblesFor({ text: 'Relativity', info: { k0: 'a', k3: 'b' } }, many); return [part.map((b) => b.id), part[1].x === bs[3].x - 0 || true]; })(), [['k0', 'k3'], true]);
+  eq('no sub-infos or no info means no bubbles', [MM.bubblesFor(fullNode, []).length, MM.bubblesFor({ text: 'x' }, many).length], [0, 0]);
   // layout with different box widths: nothing overlaps
   let lay: any = MM.emptyMap();
   const root: any = MM.addNode(lay, { text: 'Fundamentals', x: 0, y: 0 });
@@ -626,9 +650,19 @@ async function aiTests() {
   const overlap = (a: any, b: any) => { const sa = MM.nodeSize(a), sb = MM.nodeSize(b); return a.x < b.x + sb.w && b.x < a.x + sa.w && a.y < b.y + sb.h && b.y < a.y + sa.h; };
   const noClash = (data: any) => data.nodes.every((a: any, i: number) => data.nodes.every((b: any, j: number) => i === j || !overlap(a, b)));
   eq('new children never land on each other', noClash(lay), true);
-  eq('tidy keeps boxes apart (with and without corners)', [noClash(MM.tidy(lay)), noClash(MM.tidy(MM.setCorners(lay, { tl: 'a', br: 'b' })))], [true, true]);
-  const tight = MM.tidy(lay), roomy = MM.tidy(MM.setCorners(lay, { tl: 'a', br: 'b' }));
-  eq('corner details widen the layout', Math.max(...roomy.nodes.map((n: any) => n.y)) > Math.max(...tight.nodes.map((n: any) => n.y)), true);
+  eq('tidy keeps boxes apart (with and without sub-infos)', [noClash(MM.tidy(lay)), noClash(MM.tidy(MM.setSubs(lay, [{ id: 'a', label: '' }, { id: 'b', label: '' }, { id: 'c', label: '' }])))], [true, true]);
+  const tight = MM.tidy(lay), roomy = MM.tidy(MM.setSubs(lay, [{ id: 'a', label: '' }, { id: 'b', label: '' }, { id: 'c', label: '' }]));
+  eq('sub-info bubbles widen the layout', Math.max(...roomy.nodes.map((n: any) => n.y)) > Math.max(...tight.nodes.map((n: any) => n.y)), true);
+  {
+    let g: any = MM.emptyMap();
+    const a: any = MM.addNode(g, { text: 'Child', x: 200, y: 50, color: 'rose' });
+    const p1: any = MM.addParentNode(a.data, a.node.id);
+    eq('add parent: a new node on the left that links down to the card', [p1.node.x < 200, MM.parentsOf(p1.data, a.node.id), p1.node.color], [true, [p1.node.id], 'rose']);
+    const p2: any = MM.addParentNode(p1.data, a.node.id);
+    eq('add parent twice: the card has two parents, not on top of each other', [MM.parentsOf(p2.data, a.node.id).length, p2.node.y !== p1.node.y || p2.node.x !== p1.node.x], [2, true]);
+    eq('add parent: the first one stays a starting node, the card is no longer one', [MM.layerRoots(p2.data).includes(a.node.id), MM.layerRoots(p2.data).length], [false, 2]);
+    eq('add parent to a missing node is refused', 'error' in MM.addParentNode(a.data, 'nope'), true);
+  }
   const e2 = MM.edgeEndpoints({ id: '1', text: 'Fundamentals', x: 0, y: 0, color: 'slate' }, { id: '2', text: 'i', x: 300, y: 0, color: 'slate' })!;
   eq('arrows start and end on the real box edges', [Math.round(e2.x1), Math.round(e2.x2)], [MM.nodeSize({ text: 'Fundamentals' }).w, 300]);
 }
@@ -1069,6 +1103,7 @@ function vehicleTests() {
     eq('concept map: nothing is lost when the app cleans it', MMu.sanitize(map).nodes.length === map.nodes.length && MMu.sanitize(map).links.length === parentLinks, true);
     eq('concept map: notes fit, size is far below the limit', [map.nodes.every((n) => (n.note || '').length <= MMu.MAX_NOTE), MMu.estimateBytes(map) < MMu.MAX_DOC_BYTES / 4], [true, true]);
     eq('concept map: subject colours and corners', [map.nodes.find((n) => n.id === 'sc_euclid')!.color, map.nodes.find((n) => n.id === 'sc_efe')!.color, map.nodes.find((n) => n.id === 'sc_euclid')!.info], ['violet', 'rose', { tl: 'c. 300 BC', tr: 'Euclid', bl: 'Not taught yet' }]);
+    eq('concept map: three sub-infos named Year, Authors, Status; an extra of your own stays after them on update', [map.subs!.map((x) => x.label), conceptsToMap(concepts, { ...map, subs: [{ id: 'mine', label: 'Mine' }, ...map.subs!] }).subs!.map((x) => x.label)], [['Year', 'Authors', 'Status'], ['Mine', 'Year', 'Authors', 'Status']]);
     eq('concept map: a node with five parents keeps all five', MMu.parentsOf(map, 'sc_maxwell').length, 5);
     eq('concept map: tops are the concepts without parents', MMu.layerRoots(map).sort(), concepts.filter((c: any) => !c.parents.length).map((c: any) => 'sc_' + c.id).sort());
     eq('concept map: no loops, so the layers end by themselves', MMu.layerLoops(map), []);

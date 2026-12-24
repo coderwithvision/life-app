@@ -3,7 +3,7 @@ import { useBackLayer } from '../utils/backNav';
 import { collection, doc, query, serverTimestamp, where } from 'firebase/firestore';
 import { addDoc, deleteDoc, getDocs, updateDoc } from '../services/firestoreMeter';
 import {
-  ArrowLeft, Check, ChevronDown, ChevronRight, Layers, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Settings2, Trash2, Undo2, X,
+  ArrowDown, ArrowLeft, ArrowUp, Check, ChevronDown, ChevronRight, Layers, Link2, LayoutGrid, Maximize2, Network, Pencil, Plus, Redo2, Settings2, Trash2, Undo2, X,
 } from 'lucide-react';
 import { auth, db } from '../firebase';
 import * as MM from '../utils/mindMap';
@@ -37,8 +37,7 @@ const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 3;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-const POSITION: Record<MM.CornerKey, string> = { tl: 'Top left', tr: 'Top right', bl: 'Bottom left', br: 'Bottom right' };
-/** A slightly deeper shade of a node colour: the little buds on the corners use it, so they read as part of the node. */
+/** A slightly deeper shade of a node colour: the sub-info bubbles use it, so they read as part of the node. */
 const deeper = (hex: string, by = 0.09) => {
   const n = parseInt(hex.slice(1), 16);
   const f = (v: number) => Math.round(v * (1 - by));
@@ -54,12 +53,13 @@ const NodeBox = memo(function NodeBox(p: {
   selected: boolean;
   anchor: boolean;
   hiddenBelow: number;
-  corners: MM.CornerKey[];
+  subs: MM.SubInfo[];
 }) {
   const tone = TONE[p.node.color] || TONE.slate;
   const { w, h } = MM.nodeSize(p.node);
   const oneLine = h <= MM.NODE_H;
   const budBg = deeper(tone.bg);
+  const bubbles = useMemo(() => MM.bubblesFor(p.node, p.subs), [p.node.text, p.node.info, p.subs]);
   return (
     <div
       data-node-id={p.node.id}
@@ -73,27 +73,17 @@ const NodeBox = memo(function NodeBox(p: {
       <span className={`pointer-events-none ${oneLine ? 'whitespace-nowrap' : 'line-clamp-4 break-words'}`}>
         {p.node.text || <span className="opacity-50">New idea</span>}
       </span>
-      {p.corners.map((k) => {
-        // two buds on the same edge share the width of the node, so they never run into each other
-        const sameEdge = k === 'tl' || k === 'tr' ? ['tl', 'tr'] : ['bl', 'br'];
-        const both = sameEdge.every((e) => p.corners.includes(e as MM.CornerKey) && !!MM.shortInfo(p.node.info?.[e as MM.CornerKey]));
-        const room = both ? Math.max(40, Math.floor((w + 20) / 2)) : Math.max(60, Math.min(130, w + 40));
-        const text = MM.shortInfo(p.node.info?.[k], 3, Math.max(4, Math.floor((room - 9) / 4.8)));
-        if (!text) return null;
-        const top = k === 'tl' || k === 'tr' ? -(MM.CORNER_H - 3) : h - 3;
-        return (
-          <span
-            key={k}
-            style={{
-              position: 'absolute', top, [k === 'tl' || k === 'bl' ? 'left' : 'right']: -4,
-              height: MM.CORNER_H, lineHeight: `${MM.CORNER_H}px`, padding: '0 5px', borderRadius: 6, background: budBg,
-              fontSize: MM.CORNER_FONT_PX, fontWeight: 600, color: '#3a3a3f', whiteSpace: 'nowrap', maxWidth: room, overflow: 'hidden', textOverflow: 'ellipsis',
-            } as React.CSSProperties}
-          >
-            {text}
-          </span>
-        );
-      })}
+      {bubbles.map((b) => (
+        <span
+          key={b.id}
+          style={{
+            position: 'absolute', left: b.x, top: b.y, width: b.w, height: b.h, lineHeight: `${b.h}px`, textAlign: 'center', borderRadius: b.h / 2, background: budBg,
+            fontSize: MM.CORNER_FONT_PX, fontWeight: 600, color: '#3a3a3f', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', pointerEvents: 'none',
+          } as React.CSSProperties}
+        >
+          {b.text}
+        </span>
+      ))}
       {p.node.note && <span className="absolute left-0.5 top-0.5 w-1 h-1 rounded-full bg-neutral-700/60 pointer-events-none" />}
       {p.hiddenBelow > 0 && (
         <span className="absolute -right-1.5 -bottom-1.5 min-w-4 h-4 px-1 rounded-full bg-neutral-800 text-white text-[9px] font-bold flex items-center justify-center pointer-events-none">
@@ -120,7 +110,7 @@ function EditSheet(p: {
   node: MM.MapNode;
   parents: MM.MapNode[];
   kids: MM.MapNode[];
-  corners: MM.Corners;
+  subs: MM.SubInfo[];
   onDone: (patch: { text: string; note: string; color: string; info: MM.NodeInfo }) => void;
   onUnlink: (from: string, to: string) => void;
   onLink: (kind: 'child' | 'parent') => void;
@@ -131,7 +121,6 @@ function EditSheet(p: {
   const [note, setNote] = useState(p.node.note || '');
   const [color, setColor] = useState(p.node.color);
   const [info, setInfo] = useState<MM.NodeInfo>(p.node.info || {});
-  const enabled = MM.enabledCorners({ corners: p.corners });
   const done = () => p.onDone({ text: text.trim(), note: note.trim(), color, info });
   const chip = (n: MM.MapNode, from: string, to: string) => (
     <span key={`${from}>${to}`} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-slate-100 text-[12px] font-semibold text-slate-700 max-w-[11rem]">
@@ -163,15 +152,15 @@ function EditSheet(p: {
           />
         ))}
       </div>
-      {enabled.length > 0 && (
+      {p.subs.length > 0 && (
         <div className="grid grid-cols-2 gap-1.5">
-          {enabled.map((k) => (
-            <label key={k} className="block min-w-0">
-              <span className="block text-[10px] font-bold text-slate-400 truncate">{p.corners[k] ? `${p.corners[k]} · ` : ''}{POSITION[k]}</span>
+          {p.subs.map((sub, i) => (
+            <label key={sub.id} className="block min-w-0">
+              <span className="block text-[10px] font-bold text-slate-400 truncate">{sub.label || `Sub-info ${i + 1}`}</span>
               <input
-                value={info[k] || ''}
+                value={info[sub.id] || ''}
                 maxLength={MM.MAX_INFO}
-                onChange={(e) => setInfo((cur) => ({ ...cur, [k]: e.target.value }))}
+                onChange={(e) => setInfo((cur) => ({ ...cur, [sub.id]: e.target.value }))}
                 onKeyDown={(e) => { if (e.key === 'Enter') done(); }}
                 className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-[12px] outline-none focus:border-sky-400"
               />
@@ -227,47 +216,61 @@ function EditSheet(p: {
   );
 }
 
-// ---------------------------------------------------------------- corner details (optional, per map)
+// ---------------------------------------------------------------- sub-info (optional, per map)
 
-/** Which corners of a node get a small extra space. Tick the ones you want; what goes in them is typed per node. */
-function CornersForm(p: { value: MM.Corners; onChange: (c: MM.Corners) => void }) {
-  const toggle = (k: MM.CornerKey) => {
-    const next = { ...p.value };
-    if (typeof next[k] === 'string') delete next[k];
-    else next[k] = '';
-    p.onChange(next);
-  };
+/**
+ * The sub-infos of a map: as many as you like, in the order you want. They appear as bubbles around each node, spread evenly
+ * (360 / how many degrees apart), and in this order in the card view's info list.
+ */
+function SubsForm(p: { value: MM.SubInfo[]; onChange: (s: MM.SubInfo[]) => void; uses?: (id: string) => number }) {
+  const list = p.value;
+  const set = (i: number, label: string) => p.onChange(list.map((x, j) => (j === i ? { ...x, label: label.slice(0, MM.MAX_LABEL) } : x)));
+  const add = () => { if (list.length < MM.MAX_SUBS) p.onChange([...list, { id: MM.newSubId(list.map((x) => x.id)), label: '' }]); };
+  const n = list.length;
   return (
     <div className="space-y-1.5">
-      <p className="text-[12px] text-slate-500">Tick the corners you want to use:</p>
-      <div className="grid grid-cols-2 gap-1.5">
-        {MM.CORNER_KEYS.map((k) => {
-          const on = typeof p.value[k] === 'string';
-          return (
-            <button
-              key={k}
-              type="button"
-              onClick={() => toggle(k)}
-              aria-pressed={on}
-              className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-[12px] font-bold text-left ${on ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-600'}`}
-            >
-              <span className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${on ? 'bg-white text-slate-900' : 'border border-slate-300'}`}>{on && <Check className="w-3 h-3" />}</span>
-              {POSITION[k]}
+      {n === 0 ? (
+        <p className="text-[12px] text-slate-500">No sub-infos yet. Add as many as you need, for example Year, Author, Status.</p>
+      ) : (
+        <p className="text-[12px] text-slate-500">{n} sub-info{n === 1 ? '' : 's'}: bubbles sit {Math.round((360 / n) * 10) / 10}° apart around each node. Use the arrows to change the order.</p>
+      )}
+      {list.map((x, i) => {
+        const used = p.uses?.(x.id) || 0;
+        return (
+          <div key={x.id} className="flex items-center gap-1.5">
+            <span className="w-5 text-center text-[11px] font-black text-slate-400">{i + 1}</span>
+            <input
+              value={x.label}
+              maxLength={MM.MAX_LABEL}
+              onChange={(e) => set(i, e.target.value)}
+              placeholder={`Sub-info ${i + 1} name`}
+              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-[13px] outline-none focus:border-sky-400"
+            />
+            <button type="button" disabled={i === 0} onClick={() => p.onChange(MM.moveItem(list, i, i - 1))} aria-label="Move up" className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center disabled:opacity-30 active:bg-slate-200"><ArrowUp className="w-4 h-4" /></button>
+            <button type="button" disabled={i === n - 1} onClick={() => p.onChange(MM.moveItem(list, i, i + 1))} aria-label="Move down" className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center disabled:opacity-30 active:bg-slate-200"><ArrowDown className="w-4 h-4" /></button>
+            <button type="button" onClick={() => p.onChange(list.filter((_, j) => j !== i))} aria-label="Remove" title={used ? `Used on ${used} node${used === 1 ? '' : 's'}` : 'Remove'} className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center active:bg-rose-100 relative">
+              <Trash2 className="w-4 h-4" />
+              {used > 0 && <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">{used}</span>}
             </button>
-          );
-        })}
-      </div>
+          </div>
+        );
+      })}
+      <button type="button" disabled={n >= MM.MAX_SUBS} onClick={add} className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-dashed border-slate-300 text-[12px] font-bold text-slate-600 disabled:opacity-40 active:bg-slate-50">
+        <Plus className="w-3.5 h-3.5" /> Add a sub-info{n >= MM.MAX_SUBS ? ` (most is ${MM.MAX_SUBS})` : ''}
+      </button>
     </div>
   );
 }
 
-function CornersSheet(p: { value: MM.Corners; onSave: (c: MM.Corners) => void; onCancel: () => void }) {
-  const [c, setC] = useState<MM.Corners>(p.value);
+function SubsSheet(p: { value: MM.SubInfo[]; uses: (id: string) => number; onSave: (s: MM.SubInfo[]) => void; onCancel: () => void }) {
+  const [c, setC] = useState<MM.SubInfo[]>(p.value);
+  const removed = p.value.filter((x) => !c.some((y) => y.id === x.id) && p.uses(x.id) > 0);
   return (
-    <div data-ui className="absolute inset-x-2 bottom-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 space-y-2.5">
-      <p className="text-[13px] font-extrabold text-slate-800">Corner sub-spaces</p>
-      <CornersForm value={c} onChange={setC} />
-      <p className="text-[11px] text-slate-400">Unticking a corner only hides it. What you typed stays saved and comes back if you tick it again. Fill the corners in from a node's Edit sheet.</p>
+    <div data-ui className="absolute inset-x-2 bottom-2 z-30 bg-white rounded-2xl border border-slate-200 shadow-xl p-3 space-y-2.5 max-h-[85%] overflow-y-auto">
+      <p className="text-[13px] font-extrabold text-slate-800">Sub-info of each node</p>
+      <SubsForm value={c} onChange={setC} uses={p.uses} />
+      {removed.length > 0 && <p className="text-[11px] font-semibold text-rose-600">Removing {removed.map((x) => x.label || 'a sub-info').join(', ')} also deletes what was typed there. Cancel to keep it.</p>}
+      <p className="text-[11px] text-slate-400">Fill them in from a node's Edit sheet. In the layered view, the “i” button on a card lists them in this order.</p>
       <div className="flex justify-end gap-2">
         <button onClick={p.onCancel} className="px-3 py-1.5 rounded-lg text-[13px] font-bold text-slate-500">Cancel</button>
         <button onClick={() => p.onSave(c)} className="px-4 py-1.5 rounded-lg bg-slate-900 text-[13px] font-bold text-white active:bg-slate-700">Save</button>
@@ -284,8 +287,8 @@ type Gesture =
   | { t: 'link'; from: string }
   | { t: 'pinch'; d0: number; k0: number; mx: number; my: number; vx: number; vy: number };
 
-/** Extra room (map units) around the whole map when corner details are in use. */
-const growFor = (d: MM.MapData) => (MM.enabledCorners(d).length ? 50 : 0);
+/** Extra room (map units) around the whole map when sub-info bubbles are in use. */
+const growFor = (d: MM.MapData) => (MM.subList(d).length ? 50 : 0);
 
 function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => void }) {
   const [hist, setHist] = useState(() => MM.newHistory(initial.data));
@@ -295,7 +298,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [linkMode, setLinkMode] = useState<{ kind: 'child' | 'parent'; anchor: string } | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
-  const [showCorners, setShowCorners] = useState(false);
+  const [showSubs, setShowSubs] = useState(false);
   const [drag, setDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const [rubber, setRubber] = useState<{ from: string; x: number; y: number } | null>(null);
   const [withKids, setWithKids] = useState(false);
@@ -368,7 +371,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         title: titleRef.current.trim().slice(0, 80) || 'Untitled map',
         nodes: d.nodes,
         links: d.links,
-        corners: d.corners ?? {},
+        subs: d.subs ?? [],
         updatedAt: serverTimestamp(),
       });
       if (!dirty.current) setSaveState('saved');
@@ -435,8 +438,8 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
   const posOf = (n: MM.MapNode) => (drag && drag.ids.has(n.id) ? { x: n.x + drag.dx, y: n.y + drag.dy } : { x: n.x, y: n.y });
 
   // what is on screen right now (keeps big maps fast)
-  const corners = useMemo(() => MM.enabledCorners(data), [data]);
-  const margin = corners.length ? 170 : 90;
+  const subs = useMemo(() => MM.subList(data), [data]);
+  const margin = subs.length ? 170 : 90;
   const vx0 = -view.x / view.k - margin;
   const vy0 = -view.y / view.k - margin;
   const vx1 = (size.w - view.x) / view.k + margin;
@@ -512,6 +515,16 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
     if (parentId) { addChild(parentId); return; }
     const pos = MM.childSpawnPosition(dataRef.current, null);
     addAt(pos.x, pos.y, []);
+  };
+  const addParentTo = (childId: string) => {
+    const r = MM.addParentNode(dataRef.current, childId);
+    if ('error' in r) { say(r.error); warn(); return; }
+    commit(r.data);
+    // a starting idea that just got a parent moves down a level: follow it, so the card does not seem to vanish
+    if (!MM.layerStep(r.data, MM.layerPath(r.data, layerTrail)).kids.includes(childId)) setLayerTrail(MM.layerTrailTo(r.data, childId).slice(0, -1));
+    setSelectedId(r.node.id);
+    setEditId(r.node.id);
+    tap();
   };
   const deleteNode = (id: string) => {
     commit(MM.removeNode(dataRef.current, id));
@@ -720,7 +733,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         ><Layers className="w-4 h-4" /></button>
         <button onClick={fit} className={icon} aria-label="Fit to screen"><Maximize2 className="w-4 h-4" /></button>
         <button onClick={doTidy} className={icon} aria-label="Tidy layout" title="Tidy layout"><LayoutGrid className="w-4 h-4" /></button>
-        <button onClick={() => { setEditId(null); setShowCorners(true); }} className={icon} aria-label="Corner sub-spaces" title="Corner sub-spaces"><Settings2 className="w-4 h-4" /></button>
+        <button onClick={() => { setEditId(null); setShowSubs(true); }} className={icon} aria-label="Sub-info of each node" title="Sub-info of each node"><Settings2 className="w-4 h-4" /></button>
       </div>
 
       {/* canvas: the map fills the space, with no frame */}
@@ -760,7 +773,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
           </svg>
           {shownNodes.map((n) => {
             const p = posOf(n);
-            return <NodeBox key={n.id} node={n} x={p.x} y={p.y} selected={n.id === selectedId} anchor={linkMode?.anchor === n.id} hiddenBelow={hiddenBelow.get(n.id) || 0} corners={corners} />;
+            return <NodeBox key={n.id} node={n} x={p.x} y={p.y} selected={n.id === selectedId} anchor={linkMode?.anchor === n.id} hiddenBelow={hiddenBelow.get(n.id) || 0} subs={subs} />;
           })}
         </div>
 
@@ -779,6 +792,8 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
             onPath={setLayerTrail}
             onEdit={(id) => { setSelectedId(id); setEditId(id); }}
             onAdd={addInLayer}
+            onAddChild={addChild}
+            onAddParent={addParentTo}
             onJump={(id) => setLayerTrail(MM.layerTrailTo(dataRef.current, id).slice(0, -1))}
             tone={(c) => (TONE[c] || TONE.slate).bg}
             status={saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : 'Not saved'}
@@ -826,7 +841,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
         )}
 
         {/* action bar */}
-        {!editNode && !linkMode && !showCorners && !layerMode && (
+        {!editNode && !linkMode && !showSubs && !layerMode && (
           <div data-ui className="absolute bottom-5 inset-x-2 z-20 flex items-center gap-1.5 overflow-x-auto scrollbar-hide justify-center">
             {selected ? (
               <>
@@ -852,7 +867,7 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
           <EditSheet
             key={editNode.id}
             node={editNode}
-            corners={data.corners || {}}
+            subs={subs}
             parents={MM.parentsOf(data, editNode.id).map((id) => byId.get(id)).filter(Boolean) as MM.MapNode[]}
             kids={MM.childrenOf(data, editNode.id).map((id) => byId.get(id)).filter(Boolean) as MM.MapNode[]}
             onDone={(patch) => {
@@ -870,14 +885,15 @@ function Editor({ initial, onBack }: { initial: MapDoc; onBack: (d: MapDoc) => v
           />
         )}
 
-        {showCorners && (
-          <CornersSheet
-            value={data.corners || {}}
-            onCancel={() => setShowCorners(false)}
+        {showSubs && (
+          <SubsSheet
+            value={subs}
+            uses={(id) => MM.subUse(dataRef.current, id)}
+            onCancel={() => setShowSubs(false)}
             onSave={(c) => {
-              commit(MM.setCorners(dataRef.current, c));
-              setShowCorners(false);
-              say(Object.keys(c).length ? 'Corner sub-spaces updated.' : 'Corner sub-spaces are off.');
+              commit(MM.setSubs(dataRef.current, c));
+              setShowSubs(false);
+              say(c.length ? `${c.length} sub-info${c.length === 1 ? '' : 's'} saved.` : 'Sub-info is off.');
               setTimeout(() => setView(MM.fitView(dataRef.current.nodes.filter((n) => !hidden.has(n.id)), size.w, size.h, 24, growFor(dataRef.current))), 0);
             }}
           />
@@ -896,8 +912,8 @@ export default function MindMapView() {
   useBackLayer(openId !== null, () => setOpenId(null));
   const [naming, setNaming] = useState(false);
   const [newTitle, setNewTitle] = useState('');
-  const [newCorners, setNewCorners] = useState<MM.Corners>({});
-  const [useCorners, setUseCorners] = useState(false);
+  const [newSubs, setNewSubs] = useState<MM.SubInfo[]>([]);
+  const [useSubs, setUseSubs] = useState(false);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -924,15 +940,15 @@ export default function MindMapView() {
   const create = async () => {
     if (!uid) return;
     const title = newTitle.trim().slice(0, 80) || 'Untitled map';
-    const base = useCorners ? MM.setCorners(MM.emptyMap(), newCorners) : MM.emptyMap();
+    const base = useSubs ? MM.setSubs(MM.emptyMap(), newSubs) : MM.emptyMap();
     const first = (MM.addNode(base, { text: title, x: 0, y: 0 }) as { data: MM.MapData }).data;
     try {
-      const ref = await addDoc(collection(db, 'mindmaps'), { userId: uid, title, nodes: first.nodes, links: first.links, corners: first.corners ?? {}, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      const ref = await addDoc(collection(db, 'mindmaps'), { userId: uid, title, nodes: first.nodes, links: first.links, subs: first.subs ?? [], createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
       setMaps((m) => [{ id: ref.id, title, data: first, updatedAt: Date.now() }, ...(m || [])]);
       setNaming(false);
       setNewTitle('');
-      setNewCorners({});
-      setUseCorners(false);
+      setNewSubs([]);
+      setUseSubs(false);
       setOpenId(ref.id);
     } catch (err: any) {
       console.error(err);
@@ -950,12 +966,12 @@ export default function MindMapView() {
     try {
       if (science) {
         const data = conceptsToMap(concepts, science.data);
-        await updateDoc(doc(db, 'mindmaps', science.id), { nodes: data.nodes, links: data.links, corners: data.corners ?? {}, updatedAt: serverTimestamp() });
+        await updateDoc(doc(db, 'mindmaps', science.id), { nodes: data.nodes, links: data.links, subs: data.subs ?? [], updatedAt: serverTimestamp() });
         setMaps((m) => (m || []).map((x) => (x.id === science.id ? { ...x, data, updatedAt: Date.now() } : x)));
         setOpenId(science.id);
       } else {
         const data = conceptsToMap(concepts);
-        const ref = await addDoc(collection(db, 'mindmaps'), { userId: uid, title: SCIENCE_MAP_TITLE, nodes: data.nodes, links: data.links, corners: data.corners ?? {}, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+        const ref = await addDoc(collection(db, 'mindmaps'), { userId: uid, title: SCIENCE_MAP_TITLE, nodes: data.nodes, links: data.links, subs: data.subs ?? [], createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
         setMaps((m) => [{ id: ref.id, title: SCIENCE_MAP_TITLE, data, updatedAt: Date.now() }, ...(m || [])]);
         setOpenId(ref.id);
       }
@@ -1018,14 +1034,14 @@ export default function MindMapView() {
               className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 text-[14px] outline-none focus:border-sky-400"
             />
             <button onClick={create} className="px-3 py-2 rounded-xl bg-slate-900 text-white text-[13px] font-bold">Create</button>
-            <button onClick={() => { setNaming(false); setNewTitle(''); setNewCorners({}); setUseCorners(false); }} className="px-2 py-2 text-slate-400" aria-label="Cancel"><X className="w-4 h-4" /></button>
+            <button onClick={() => { setNaming(false); setNewTitle(''); setNewSubs([]); setUseSubs(false); }} className="px-2 py-2 text-slate-400" aria-label="Cancel"><X className="w-4 h-4" /></button>
           </div>
           <label className="flex items-center gap-2 text-[12px] font-bold text-slate-600">
-            <input type="checkbox" checked={useCorners} onChange={(e) => setUseCorners(e.target.checked)} className="w-4 h-4" />
-            Add small sub-spaces on the corners of each node (optional)
+            <input type="checkbox" checked={useSubs} onChange={(e) => { setUseSubs(e.target.checked); if (e.target.checked && newSubs.length === 0) setNewSubs([{ id: MM.newSubId([]), label: '' }]); }} className="w-4 h-4" />
+            Add sub-info bubbles around each node (optional)
           </label>
-          {useCorners && <CornersForm value={newCorners} onChange={setNewCorners} />}
-          {useCorners && <p className="text-[11px] text-slate-400">You can change this later with the gear button inside the map.</p>}
+          {useSubs && <SubsForm value={newSubs} onChange={setNewSubs} />}
+          {useSubs && <p className="text-[11px] text-slate-400">You can add, remove or reorder them later with the gear button inside the map.</p>}
         </div>
       )}
 

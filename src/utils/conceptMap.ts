@@ -3,7 +3,7 @@ import * as MM from './mindMap';
 /**
  * Turns the "Science concept map" (a list of concepts that each name their parents) into a mind map of this app:
  * one node per concept, a link from every parent to its child, the colour set by the subject, the year / authors /
- * status on the corners, and the definition, summary, example and assumptions in the node's note.
+ * status in the sub-info bubbles, and the definition, summary, example and assumptions in the node's note.
  * Importing again updates the same nodes in place (matched by id), so positions you moved are kept.
  */
 
@@ -23,7 +23,8 @@ export interface Concept {
 }
 
 export const SCIENCE_MAP_TITLE = 'Science concept map';
-export const SCIENCE_CORNERS: MM.Corners = { tl: 'Year', tr: 'Authors', bl: 'Status' };
+/** The sub-info bubbles of the concept map. The ids are the old corner names, so earlier imports keep their text. */
+export const SCIENCE_SUBS: MM.SubInfo[] = [{ id: 'tl', label: 'Year' }, { id: 'tr', label: 'Authors' }, { id: 'bl', label: 'Status' }];
 const NODE_PREFIX = 'sc_';
 
 const SUBJECT_COLOR: Record<string, string> = {
@@ -64,7 +65,7 @@ export function conceptInfo(c: Concept): MM.NodeInfo {
 
 /**
  * Builds the map, or updates `existing` with the concepts: new concepts are added, known ones get their text, note,
- * corners and links refreshed, and everything else on the map (your own nodes, your positions) is left alone.
+ * details and links refreshed, and everything else on the map (your own nodes, your positions) is left alone.
  */
 export function conceptsToMap(concepts: Concept[], existing?: MM.MapData): MM.MapData {
   const list = concepts.filter((c) => c && typeof c.id === 'string' && clean(c.name));
@@ -102,7 +103,13 @@ export function conceptsToMap(concepts: Concept[], existing?: MM.MapData): MM.Ma
     }
   }
 
-  base.corners = { ...(base.corners || {}), ...SCIENCE_CORNERS };
+  // The three concept details are always there; anything else the map already has stays, in its order.
+  const subs = [...(base.subs || [])];
+  for (const w of SCIENCE_SUBS) {
+    const at = subs.findIndex((x) => x.id === w.id);
+    if (at >= 0) subs[at] = { ...subs[at], label: w.label }; else subs.push(w);
+  }
+  base.subs = subs;
 
   // Lay out: a first import is arranged completely; an update only places the new concepts, so nothing you moved jumps.
   const laid = MM.tidy(base);

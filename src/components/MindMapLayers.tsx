@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ChevronRight, Pencil, Plus, Network, Repeat } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Info, Pencil, Plus, Network, Repeat, X } from 'lucide-react';
 import * as MM from '../utils/mindMap';
 import { tap } from '../utils/haptics';
+import { useBackLayer } from '../utils/backNav';
 
 /**
  * Layered view of a mind map: level 1 is every node with no parent, tapping a node opens its children (level 2),
@@ -14,6 +15,8 @@ export function MindMapLayers(p: {
   onPath: (path: string[]) => void;
   onEdit: (id: string) => void;
   onAdd: (parentId: string | null) => void;
+  onAddChild: (id: string) => void; // a new node under this card
+  onAddParent: (id: string) => void; // a new node above this card
   onJump: (id: string) => void; // open the level where this node is listed
   tone: (color: string) => string;
   status: string;
@@ -26,6 +29,11 @@ export function MindMapLayers(p: {
   const loops = useMemo(() => MM.layerLoops(data), [data]);
   const [showLoops, setShowLoops] = useState(false);
   const level = path.length + 1;
+  const subs = MM.subList(data);
+  const [infoId, setInfoId] = useState<string | null>(null);
+  const infoNode = infoId ? byId.get(infoId) || null : null;
+  useBackLayer(!!infoNode, () => setInfoId(null));
+  const hasInfo = (n: MM.MapNode) => subs.some((x) => !!n.info?.[x.id]);
 
   return (
     <div data-ui className="absolute inset-0 z-20 flex flex-col" style={{ background: '#efe8de' }}>
@@ -100,7 +108,7 @@ export function MindMapLayers(p: {
                   role="button"
                   tabIndex={0}
                   onClick={() => { if (kids > 0) { tap(); p.onPath([...path, id]); } else { tap(); p.onEdit(id); } }}
-                  className="relative min-h-[92px] rounded-2xl p-3 pr-9 flex flex-col justify-between text-left shadow-sm active:scale-[0.97] transition-transform cursor-pointer"
+                  className={`relative min-h-[92px] rounded-2xl p-3 ${hasInfo(n) ? 'pr-[4.25rem]' : 'pr-9'} flex flex-col justify-between text-left shadow-sm active:scale-[0.97] transition-transform cursor-pointer`}
                   style={{ background: p.tone(n.color) }}
                 >
                   <span className="text-[14px] font-bold leading-snug text-neutral-900 line-clamp-4 break-words">
@@ -118,6 +126,26 @@ export function MindMapLayers(p: {
                       </span>
                     )}
                   </span>
+                  <span className="mt-2 flex items-center gap-1.5">
+                    <button onClick={(e) => { e.stopPropagation(); tap(); p.onAddParent(id); }} aria-label="Add a parent above this" title="Add a parent"
+                      className="inline-flex items-center gap-0.5 h-7 pl-1.5 pr-2 rounded-full bg-white/55 text-[10.5px] font-extrabold text-neutral-800 active:bg-white/90">
+                      <Plus className="w-3 h-3" /> Parent
+                    </button>
+                    <button onClick={(e) => { e.stopPropagation(); tap(); p.onAddChild(id); }} aria-label="Add a child below this" title="Add a child"
+                      className="inline-flex items-center gap-0.5 h-7 pl-1.5 pr-2 rounded-full bg-white/55 text-[10.5px] font-extrabold text-neutral-800 active:bg-white/90">
+                      <Plus className="w-3 h-3" /> Child
+                    </button>
+                  </span>
+                  {hasInfo(n) && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); tap(); setInfoId(id); }}
+                      aria-label="Show sub-info"
+                      title="Sub-info"
+                      className="absolute top-1.5 right-10 w-7 h-7 rounded-full bg-white/50 flex items-center justify-center text-neutral-800 active:bg-white/80"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     onClick={(e) => { e.stopPropagation(); tap(); p.onEdit(id); }}
                     aria-label="Edit"
@@ -154,6 +182,31 @@ export function MindMapLayers(p: {
           </div>
         )}
       </div>
+
+      {infoNode && (
+        <div className="absolute inset-0 z-30 flex items-end sm:items-center justify-center bg-black/25 p-3" onClick={() => setInfoId(null)}>
+          <div className="w-full max-w-sm rounded-2xl bg-white shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Sub-info">
+            <div className="flex items-center gap-2 px-3.5 py-2.5" style={{ background: p.tone(infoNode.color) }}>
+              <p className="flex-1 min-w-0 text-[14px] font-extrabold text-neutral-900 leading-snug break-words">{infoNode.text || 'New idea'}</p>
+              <button onClick={() => setInfoId(null)} aria-label="Close" className="w-7 h-7 rounded-full bg-white/50 flex items-center justify-center text-neutral-800 shrink-0"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-3.5 space-y-2.5 max-h-[55vh] overflow-y-auto">
+              {subs.map((x, i) => {
+                const v = infoNode.info?.[x.id];
+                return (
+                  <div key={x.id}>
+                    <p className="text-[10.5px] font-extrabold uppercase tracking-wide text-slate-400">{x.label || `Sub-info ${i + 1}`}</p>
+                    <p className={`text-[14px] leading-snug break-words ${v ? 'font-semibold text-slate-800' : 'text-slate-300'}`}>{v || '—'}</p>
+                  </div>
+                );
+              })}
+              <button onClick={() => { const id = infoNode.id; setInfoId(null); p.onEdit(id); }} className="w-full mt-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-100 text-[12px] font-bold text-slate-700 active:bg-slate-200">
+                <Pencil className="w-3.5 h-3.5" /> Edit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="absolute bottom-3 inset-x-3 flex items-center gap-2">
         <button onClick={() => { tap(); p.onAdd(parent ? parent.id : null); }} className="flex-1 flex items-center justify-center gap-1.5 py-3 rounded-2xl bg-neutral-800 text-white text-[14px] font-bold shadow-lg active:scale-[0.98] transition-transform">

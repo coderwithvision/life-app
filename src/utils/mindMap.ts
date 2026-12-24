@@ -6,13 +6,13 @@
  * One map is stored as ONE Firestore document, so the size limits below protect the 1 MiB document cap.
  */
 
-/** The four corners of a node where small extra details can sit: top-left, top-right, bottom-left, bottom-right. */
-export const CORNER_KEYS = ['tl', 'tr', 'bl', 'br'] as const;
-export type CornerKey = (typeof CORNER_KEYS)[number];
-/** What each corner is for, per map (for example { bl: 'Year', br: 'Inventor' }). A missing or empty label means that corner is off. */
-export type Corners = Partial<Record<CornerKey, string>>;
-/** The text a node has in each corner. */
-export type NodeInfo = Partial<Record<CornerKey, string>>;
+/**
+ * Sub-info: small extra details that sit in bubbles around a node (a year, an author, a status...). A map defines any number of
+ * them, in an order the person can change. Every node can fill each one in. With n of them, the bubbles sit 360/n degrees apart.
+ */
+export type SubInfo = { id: string; label: string };
+/** The text a node has for each sub-info, by the sub-info's id. */
+export type NodeInfo = Record<string, string>;
 
 export type MapNode = {
   id: string;
@@ -26,7 +26,7 @@ export type MapNode = {
 };
 /** `from` is the parent, `to` is the child. */
 export type MapLink = { from: string; to: string };
-export type MapData = { nodes: MapNode[]; links: MapLink[]; corners?: Corners };
+export type MapData = { nodes: MapNode[]; links: MapLink[]; subs?: SubInfo[] };
 
 // Compact look: small text, tight boxes whose width follows the text.
 export const FONT_PX = 11;
@@ -41,6 +41,7 @@ export const GAP_Y = 12;
 export const CORNER_FONT_PX = 8.5;
 export const CORNER_H = 11;
 export const MAX_LABEL = 24;
+export const MAX_SUBS = 12;
 export const MAX_INFO = 120;
 
 export const WARN_AT_NODES = 800;
@@ -105,41 +106,124 @@ export function sanitize(raw: any): MapData {
     links.push({ from: l.from, to: l.to });
   }
   const out: MapData = { nodes, links };
-  const corners = cleanCorners(raw?.corners);
-  if (corners) out.corners = corners;
+  // Newer maps store `subs` (ordered). Older ones stored four named corners: they become the first sub-infos, clockwise from the top left.
+  const subs = Array.isArray(raw?.subs) ? cleanSubs(raw.subs) : legacySubs(raw?.corners);
+  if (subs) out.subs = subs;
   return out;
 }
+
+const SUB_ID = /^[A-Za-z0-9_]{1,12}$/;
 
 function cleanInfo(raw: any): NodeInfo | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const out: NodeInfo = {};
-  for (const k of CORNER_KEYS) {
+  let count = 0;
+  for (const k of Object.keys(raw)) {
+    if (!SUB_ID.test(k) || count >= 40) continue;
     const v = typeof raw[k] === 'string' ? raw[k].trim().slice(0, MAX_INFO) : '';
-    if (v) out[k] = v;
+    if (v) { out[k] = v; count++; }
   }
   return Object.keys(out).length ? out : undefined;
 }
 
-export function cleanCorners(raw: any): Corners | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const out: Corners = {};
-  for (const k of CORNER_KEYS) {
-    // a corner is switched on when it is present; its name is optional (older maps have names, new ones don't)
-    if (typeof raw[k] === 'string') out[k] = raw[k].trim().slice(0, MAX_LABEL);
+/** A clean ordered list of sub-infos: valid unique ids, trimmed labels, at most MAX_SUBS. Empty list = none. */
+export function cleanSubs(raw: any): SubInfo[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: SubInfo[] = [];
+  const seen = new Set<string>();
+  for (const s of raw) {
+    if (!s || typeof s.id !== 'string' || !SUB_ID.test(s.id) || seen.has(s.id)) continue;
+    seen.add(s.id);
+    out.push({ id: s.id, label: typeof s.label === 'string' ? s.label.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL) : '' });
+    if (out.length >= MAX_SUBS) break;
   }
-  return Object.keys(out).length ? out : undefined;
+  return out.length ? out : undefined;
 }
 
-/** Corners that are switched on for this map. */
-export const enabledCorners = (data: Pick<MapData, 'corners'>): CornerKey[] => CORNER_KEYS.filter((k) => typeof data.corners?.[k] === 'string');
+/** Old maps had four corners (tl, tr, bl, br) with optional names. They keep their ids, so what was typed is not lost. */
+function legacySubs(corners: any): SubInfo[] | undefined {
+  if (!corners || typeof corners !== 'object') return undefined;
+  const out: SubInfo[] = [];
+  for (const k of ['tl', 'tr', 'br', 'bl']) if (typeof corners[k] === 'string') out.push({ id: k, label: corners[k] });
+  return cleanSubs(out);
+}
 
-/** Changes which corners a map uses and what they are called. Details already typed into nodes are kept even when a corner is switched off. */
-export function setCorners(data: MapData, corners: Corners | undefined): MapData {
-  const clean = cleanCorners(corners);
-  const next: MapData = { ...data };
-  if (clean) next.corners = clean;
-  else delete next.corners;
+/** The sub-infos of a map, in the order they were defined. */
+export const subList = (data: Pick<MapData, 'subs'>): SubInfo[] => data.subs || [];
+
+/** A new sub-info id that no other one uses. */
+export function newSubId(existing: Iterable<string>): string {
+  const used = new Set(existing);
+  for (;;) {
+    const id = `s${Math.random().toString(36).slice(2, 8)}`;
+    if (!used.has(id)) return id;
+  }
+}
+
+/** Moves the item at `from` to position `to` (used by the up / down arrows). */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list;
+  const next = [...list];
+  const [it] = next.splice(from, 1);
+  next.splice(to, 0, it);
   return next;
+}
+
+/**
+ * Replaces the map's sub-infos (any number, any order). What was typed under a sub-info that is no longer in the list is removed
+ * from the nodes, so nothing invisible is left behind.
+ */
+export function setSubs(data: MapData, subs: SubInfo[] | undefined): MapData {
+  const clean = cleanSubs(subs);
+  const next: MapData = { ...data };
+  if (clean) next.subs = clean;
+  else delete next.subs;
+  const keep = new Set((clean || []).map((x) => x.id));
+  next.nodes = data.nodes.map((n) => {
+    if (!n.info) return n;
+    const info: NodeInfo = {};
+    for (const [k, v] of Object.entries(n.info)) if (keep.has(k)) info[k] = v;
+    const out = { ...n };
+    if (Object.keys(info).length) out.info = info; else delete out.info;
+    return out;
+  });
+  return next;
+}
+
+/** How many nodes have something typed under this sub-info. */
+export const subUse = (data: MapData, id: string): number => data.nodes.reduce((c, n) => c + (n.info?.[id] ? 1 : 0), 0);
+
+/** Where the i-th of n bubbles sits around a node, as an angle in degrees (0 = right, 90 = down). n = 4 gives the four corners. */
+export const subAngle = (i: number, n: number): number => -90 - 180 / n + (i * 360) / n;
+
+export const SUB_BUBBLE_H = CORNER_H + 3;
+export type Bubble = { id: string; text: string; x: number; y: number; w: number; h: number; angle: number };
+
+/**
+ * The bubbles of one node: for each sub-info that has text, its position (top-left, relative to the node's own top-left) and size.
+ * A bubble slides out from the node's centre along its angle until it just clears the box. Empty sub-infos leave their place free.
+ */
+export function bubblesFor(node: { text?: string; info?: NodeInfo }, subs: SubInfo[]): Bubble[] {
+  const n = subs.length;
+  if (!n || !node.info) return [];
+  const { w, h } = nodeSize(node);
+  const cx = w / 2, cy = h / 2;
+  const out: Bubble[] = [];
+  subs.forEach((s, i) => {
+    const text = shortInfo(node.info?.[s.id], 3, 20);
+    if (!text) return;
+    const bw = Math.round(text.length * 4.9 + 10), bh = SUB_BUBBLE_H;
+    const angle = subAngle(i, n);
+    const dx = Math.cos((angle * Math.PI) / 180), dy = Math.sin((angle * Math.PI) / 180);
+    let t = 0;
+    const hits = (d: number) => {
+      const bx = cx + dx * d, by = cy + dy * d;
+      return Math.abs(bx - cx) < w / 2 + bw / 2 + 1 && Math.abs(by - cy) < h / 2 + bh / 2 + 1;
+    };
+    while (hits(t) && t < 400) t += 1;
+    out.push({ id: s.id, text, w: bw, h: bh, angle, x: Math.round(cx + dx * t - bw / 2), y: Math.round(cy + dy * t - bh / 2) });
+  });
+  return out;
 }
 
 /** The first few words of a long text, ending in … when something was cut ("Objects in free…"). */
@@ -170,13 +254,11 @@ export function nodeSize(n: { text?: string }): { w: number; h: number } {
   return { w: Math.round(WRAP_AT * CHAR_W + NODE_PAD_X), h: 9 + lines * LINE_H };
 }
 
-/** Extra room to leave around nodes so corner details do not run into neighbours. */
-export function cornerPad(data: Pick<MapData, 'corners'>): { x: number; y: number } {
-  const on = enabledCorners(data);
-  if (!on.length) return { x: 0, y: 0 };
-  const top = on.some((k) => k === 'tl' || k === 'tr');
-  const bottom = on.some((k) => k === 'bl' || k === 'br');
-  return { x: 40, y: (top ? CORNER_H : 0) + (bottom ? CORNER_H : 0) };
+/** Extra room to leave around nodes so sub-info bubbles do not run into neighbours. */
+export function cornerPad(data: Pick<MapData, 'subs'>): { x: number; y: number } {
+  const n = subList(data).length;
+  if (!n) return { x: 0, y: 0 };
+  return { x: n >= 2 ? 56 : 40, y: n >= 3 ? CORNER_H * 2 : CORNER_H };
 }
 
 // ---------------------------------------------------------------- limits
@@ -307,6 +389,29 @@ export function childSpawnPosition(data: MapData, parentId: string | null): { x:
   const clash = (yy: number) => data.nodes.some((n) => { const sz = nodeSize(n); return x < n.x + sz.w && x + NODE_W > n.x && yy < n.y + sz.h && yy + NODE_H > n.y; });
   while (clash(y)) y += step;
   return { x, y };
+}
+
+/** A free spot to the left of a node, for a new parent. */
+export function parentSpawnPosition(data: MapData, childId: string): { x: number; y: number } {
+  const child = data.nodes.find((n) => n.id === childId);
+  if (!child) return { x: 0, y: 0 };
+  const pad = cornerPad(data);
+  const x = child.x - NODE_W - GAP_X - pad.x;
+  let y = child.y;
+  const step = NODE_H + GAP_Y + pad.y;
+  const clash = (yy: number) => data.nodes.some((n) => { const sz = nodeSize(n); return x < n.x + sz.w && x + NODE_W > n.x && yy < n.y + sz.h && yy + NODE_H > n.y; });
+  while (clash(y)) y += step;
+  return { x, y };
+}
+
+/** Adds a new, empty node that becomes a parent of `childId` (the child keeps its other parents). */
+export function addParentNode(data: MapData, childId: string): { data: MapData; node: MapNode } | { error: string } {
+  if (!data.nodes.some((n) => n.id === childId)) return { error: 'That node is gone.' };
+  const pos = parentSpawnPosition(data, childId);
+  const child = data.nodes.find((n) => n.id === childId)!;
+  const r = addNode(data, { x: pos.x, y: pos.y, color: child.color });
+  if ('error' in r) return r;
+  return { node: r.node, data: { ...r.data, links: [...r.data.links, { from: r.node.id, to: childId }] } };
 }
 
 export function addNode(

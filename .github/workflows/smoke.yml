@@ -1,0 +1,30 @@
+# Opens the built app in headless Chrome (with a pretend signed-in user) and lists every error it throws, so a white page can be found without a phone.
+# Run it: Actions -> "Smoke test" -> Run workflow.
+name: Smoke test
+on:
+  workflow_dispatch:
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - run: npm install --no-save --no-audit --no-fund puppeteer-core
+      - run: npm run build:web:mobile
+      - name: Serve the build and look at it
+        run: |
+          (cd dist && python3 -m http.server 4173 >/dev/null 2>&1 &)
+          sleep 2
+          node scripts/smoke.mjs http://localhost:4173/ 2>&1 | tee smoke.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke
+          path: |
+            smoke.log
+            smoke-*.png

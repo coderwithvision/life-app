@@ -14,7 +14,7 @@ import { TASKS } from '../worker/src/tasks';
 import * as MM from '../src/utils/mindMap';
 import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
-import { addLayer, layerCount } from '../src/utils/backStack';
+import { addLayer, layerCount, setNativeBack, handleNativeBack } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
 import * as Med from '../src/utils/medLogic';
 import { conceptsToMap, conceptNote, SCIENCE_MAP_TITLE } from '../src/utils/conceptMap';
@@ -1019,6 +1019,25 @@ async function backTests() {
   await phoneBack();
   eq('then back goes to Today', [closed.slice(-1), layerCount(), at], [['TAB'], 0, 0]);
   d(); base();
+  await tick();
+
+  // phone app: Back arrives directly, no history entries are used
+  setNativeBack(true);
+  const entriesBefore = stack.length;
+  const log: string[] = [];
+  const t1 = addLayer(() => log.push('TAB'), true);
+  const s1 = addLayer(() => log.push('SHEET'));
+  const s2 = addLayer(() => log.push('DIALOG'));
+  await tick();
+  eq('native back: layers add no history entries', [layerCount(), stack.length], [3, entriesBefore]);
+  eq('native back closes the top layer first, then the next, the tab last', [handleNativeBack(), handleNativeBack(), handleNativeBack(), log], [true, true, true, ['DIALOG', 'SHEET', 'TAB']]);
+  eq('native back with nothing open says so (the app then leaves)', [handleNativeBack(), layerCount()], [false, 0]);
+  const s3 = addLayer(() => log.push('X'));
+  s3(); // closed on screen
+  eq('a layer closed on screen is no longer pressed', [handleNativeBack(), layerCount()], [false, 0]);
+  t1(); s1(); s2();
+  setNativeBack(false);
+  await tick();
 }
 
 function vehicleTests() {

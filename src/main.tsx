@@ -8,6 +8,7 @@ import { db } from './firebase';
 import { isNativeApp } from './lib/platform';
 import UpdateBanner from './components/UpdateBanner';
 import { startLiveUpdates } from './services/liveUpdate';
+import { installNativeBack } from './utils/nativeBack';
 
 // Lets CSS apply safe-area padding only inside the Android/iOS app
 if (isNativeApp()) {
@@ -85,6 +86,9 @@ async function testConnection() {
   }
 }
 testConnection();
+
+// Phone app: the Back button closes the open screen first, and only then leaves
+void installNativeBack();
 
 // Live updates: confirm this version started fine (otherwise the updater rolls back to the previous one)
 startLiveUpdates();

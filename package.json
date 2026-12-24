@@ -27,6 +27,7 @@
     "@capacitor-firebase/authentication": "^8.0.0",
     "jszip": "^3.10.1",
     "@capacitor/android": "^8.6.0",
+    "@capacitor/app": "^8.0.0",
     "@capacitor/core": "^8.6.0",
     "@capacitor/filesystem": "^8.0.0",
     "@capacitor/haptics": "^8.0.0",

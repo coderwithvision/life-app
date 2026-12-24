@@ -16,6 +16,7 @@ import * as ME from '../src/utils/mathExpr';
 import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
+import * as Med from '../src/utils/medLogic';
 import { conceptsToMap, conceptNote, SCIENCE_MAP_TITLE } from '../src/utils/conceptMap';
 import scienceData from '../src/data/scienceConcepts.json';
 import * as MMu from '../src/utils/mindMap';
@@ -987,6 +988,79 @@ async function backTests() {
 }
 
 function vehicleTests() {
+  {
+    const S = Med.DEFAULT_SETTINGS;
+    const cs = (id: string, label: string, after: string) => ({ id, label, after });
+    const custom = [cs('c_bed', 'At bedtime', 'after_dinner'), cs('c_mid', 'Mid-morning', 'after_breakfast'), cs('c_bed2', 'Late night', 'after_dinner')];
+    eq('meds: times of day in order, customs placed after the one they follow', Med.allSlots(custom).map((s) => s.id),
+      ['empty', 'before_breakfast', 'after_breakfast', 'c_mid', 'before_lunch', 'after_lunch', 'before_dinner', 'after_dinner', 'c_bed', 'c_bed2']);
+    eq('meds: usual times from the meal times', [Med.slotMinutes('empty', S), Med.slotMinutes('after_breakfast', S), Med.slotMinutes('before_lunch', S), Med.slotMinutes('after_dinner', S)], [390, 510, 760, 1230]);
+    const S2 = { meals: { b: '07:00', l: '12:30', d: '19:30' }, customSlots: custom };
+    eq('meds: meal times move everything, customs follow their anchor', [Med.slotMinutes('after_breakfast', S2), Med.slotMinutes('c_mid', S2), Med.slotMinutes('c_bed', S2), Med.slotMinutes('c_bed2', S2)], [450, 470, 19 * 60 + 30 + 30 + 20, 19 * 60 + 30 + 30 + 40]);
+    eq('meds: clock words', [Med.fmtClock(510), Med.fmtClock(0), Med.fmtClock(780), Med.fmtHHMM('21:05')], ['8:30 am', '12:00 am', '1:00 pm', '9:05 pm']);
+    eq('meds: dates', [Med.addDays('2026-12-31', 1), Med.addDays('2026-03-01', -1), Med.weekdayOf('2026-12-24'), Med.monthsBetween('2026-11-28', '2027-01-02')], ['2027-01-01', '2026-02-28', 4, ['2026-11', '2026-12', '2027-01']]);
+
+    const mk = (o: Partial<Med.Med>): Med.Med => ({ id: 'id1', groupId: 'g1', personId: 'p1', name: 'Metformin', dose: '500 mg', slots: ['after_breakfast'], since: '2026-12-01', ...o });
+    eq('meds: active between since and until, on its weekdays', [Med.activeOn(mk({}), '2026-11-30'), Med.activeOn(mk({}), '2026-12-24'), Med.activeOn(mk({ until: '2026-12-10' }), '2026-12-11'), Med.activeOn(mk({ days: [1, 4] }), '2026-12-24'), Med.activeOn(mk({ days: [1, 3] }), '2026-12-24')], [false, true, false, true, false]);
+
+    const old = mk({});
+    const r1 = Med.planEdit(old, { name: 'Metformin XR' }, '2026-12-24');
+    const r2 = Med.planEdit(old, { slots: ['after_breakfast', 'after_dinner'] }, '2026-12-24');
+    const r3 = Med.planEdit(mk({ since: '2026-12-24' }), { dose: '1000 mg' }, '2026-12-24');
+    const r4 = Med.planEdit(old, { dose: '  500 mg ' }, '2026-12-24');
+    eq('meds: rename is in place', r1.kind, 'inplace');
+    eq('meds: new timing starts a new version from today and closes the old one yesterday', r2.kind === 'version' && [r2.closeUntil, r2.create.since, r2.create.groupId, r2.create.slots], ['2026-12-23', '2026-12-24', 'g1', ['after_breakfast', 'after_dinner']]);
+    eq('meds: a medicine added today can be changed in place', r3.kind, 'inplace');
+    eq('meds: same dose with stray spaces is no change of timing', r4.kind, 'inplace');
+
+    const meds = [
+      mk({ id: 'a', groupId: 'ga', name: 'Aspirin', slots: ['after_breakfast', 'after_dinner'] }),
+      mk({ id: 'b', groupId: 'gb', name: 'Amlodipine', slots: ['after_breakfast'] }),
+      mk({ id: 'c', groupId: 'gc', name: 'Thyroxine', slots: ['empty'] }),
+      mk({ id: 'd', groupId: 'gd', name: 'Calcium', slots: ['c_bed'], days: [1] }),
+    ];
+    const set = { meals: Med.DEFAULT_MEALS, customSlots: [cs('c_bed', 'At bedtime', 'after_dinner')] };
+    const logs: Med.MonthLogs = { '2026-12': { [Med.entryKey('2026-12-24', 'gc', 'empty')]: '06:40', [Med.entryKey('2026-12-24', 'ga', 'after_breakfast')]: '08:50' } };
+    const at = (h: number, m = 0) => new Date(2026, 11, 24, h, m);
+    const plan = Med.planDay(meds, '2026-12-24', at(9, 0), set, logs);
+    eq('meds: day is grouped by time of day, in order, only for medicines due', plan.map((g) => g.slot.id), ['empty', 'after_breakfast', 'after_dinner']);
+    eq('meds: names sorted inside a time of day, states right at 9 am', plan[1].items.map((i) => [i.med.name, i.status]), [['Amlodipine', 'due'], ['Aspirin', 'taken']]);
+    eq('meds: totals at 9 am', Med.totalsOf(plan), { total: 4, taken: 2, due: 1, missed: 0, later: 1 });
+    eq('meds: focus goes to what is due now', Med.focusSlot(plan), 'after_breakfast');
+    const noon = Med.planDay(meds, '2026-12-24', at(12, 0), set, logs);
+    eq('meds: an untaken morning dose is missed hours later and is what to look at first', [noon[1].items[0].status, Med.focusSlot(noon)], ['missed', 'after_breakfast']);
+    eq('meds: boundaries of due and missed', [Med.statusOf('after_breakfast', '2026-12-24', at(7, 29), S, false), Med.statusOf('after_breakfast', '2026-12-24', at(7, 30), S, false), Med.statusOf('after_breakfast', '2026-12-24', at(11, 0), S, false), Med.statusOf('after_breakfast', '2026-12-24', at(11, 1), S, false)], ['later', 'due', 'due', 'missed']);
+    eq('meds: yesterday untaken is missed, tomorrow is later, taken wins', [Med.statusOf('empty', '2026-12-23', at(9), S, false), Med.statusOf('empty', '2026-12-25', at(9), S, false), Med.statusOf('empty', '2026-12-23', at(9), S, true)], ['missed', 'later', 'taken']);
+    eq('meds: weekday-only medicine is left out on other days', plan.some((g) => g.slot.id === 'c_bed'), false);
+    eq('meds: a time of day that no longer exists still shows', Med.planDay([mk({ slots: ['c_gone'] })], '2026-12-24', at(9), S, {})[0].slot.label, 'Other time');
+    const key = Med.entryKey('2026-12-05', 'AbC123', 'c_ab12cd');
+    eq('meds: log keys round trip, even for custom times with underscores', [key, Med.parseKey(key)], ['d05_AbC123_c_ab12cd', { dd: '05', groupId: 'AbC123', slot: 'c_ab12cd' }]);
+
+    const v1 = mk({ id: 'v1', groupId: 'gx', name: 'Statin', dose: '10 mg', slots: ['after_dinner'], since: '2026-12-01', until: '2026-12-09' });
+    const v2 = mk({ id: 'v2', groupId: 'gx', name: 'Statin', dose: '20 mg', slots: ['after_dinner'], since: '2026-12-10' });
+    const gone = mk({ id: 'g', groupId: 'gg', name: 'Antibiotic', slots: ['after_breakfast', 'after_dinner'], since: '2026-12-20', until: '2026-12-21' });
+    const L: Med.MonthLogs = { '2026-12': {} };
+    const tick = (day: string, g: string, s: string, t = '21:00') => { L['2026-12'][Med.entryKey(day, g, s)] = t; };
+    tick('2026-12-08', 'gx', 'after_dinner'); tick('2026-12-09', 'gx', 'after_dinner'); tick('2026-12-10', 'gx', 'after_dinner');
+    tick('2026-12-20', 'gg', 'after_breakfast', '08:45'); tick('2026-12-20', 'gg', 'after_dinner'); tick('2026-12-21', 'gg', 'after_breakfast', '09:00');
+    tick('2026-12-22', 'gg', 'after_breakfast', '09:00');
+    const rep = Med.buildReport([v1, v2, gone], L, '2026-12-08', '2026-12-24', at(10, 0), S);
+    const statin = rep.perMed.find((m) => m.groupId === 'gx')!;
+    const anti = rep.perMed.find((m) => m.groupId === 'gg')!;
+    eq('meds report: both versions of a medicine are counted as one, with the newest dose', [statin.name, statin.dose, statin.scheduled, statin.taken], ['Statin', '20 mg', 17, 3]);
+    eq('meds report: today evening is pending, not missed', rep.rows.filter((r) => r.day === '2026-12-24' && r.groupId === 'gx').map((r) => r.status), ['later']);
+    eq('meds report: stopped medicine keeps its history, an extra tick counts as taken', [anti.scheduled, anti.taken, anti.missed], [5, 4, 1]);
+    eq('meds report: percent is taken out of those that were due', [statin.percent, anti.percent], [Math.round((3 / 16) * 100), 80]);
+    eq('meds report: totals add up', [rep.totals.scheduled, rep.totals.taken + rep.totals.missed + rep.totals.pending], [rep.rows.length, rep.rows.length]);
+    eq('meds report: a range in the future stops at today', Med.buildReport([v2], {}, '2026-12-24', '2027-01-31', at(23, 0), S).rows.every((r) => r.day <= '2026-12-24'), true);
+    const csv = Med.reportCsv('Mum, "Amma"', Med.buildReport([mk({ name: 'Vit "D", 60k' })], {}, '2026-12-23', '2026-12-23', at(9), S));
+    eq('meds report: csv quotes commas and quotes', csv.split('\n')[1], '"2026-12-23","Mum, ""Amma""","Vit ""D"", 60k","500 mg","After breakfast","Missed",""');
+    eq('meds report: text names the person and the missed doses', Med.reportText('Mum', rep).includes('Medicine report for Mum') && Med.reportText('Mum', rep).includes('MISSED'), true);
+
+    eq('meds: name suggestions favour what is used most', Med.suggestMedNames([mk({ name: 'Aspirin' }), mk({ name: 'aspirin' }), mk({ name: 'Amlodipine' }), mk({ name: 'Calcium' })], 'a'), ['Aspirin', 'Amlodipine', 'Calcium']);
+    eq('meds: a medicine stopped before it began is not current, one with a future end still is', [Med.isCurrent(mk({ since: '2026-12-24', until: '2026-12-23' }), '2026-12-24'), Med.isCurrent(mk({ until: '2026-12-30' }), '2026-12-24'), Med.isCurrent(mk({ until: '2026-12-23' }), '2026-12-24'), Med.activeOn(mk({ since: '2026-12-24', until: '2026-12-23' }), '2026-12-24')], [false, true, false, false]);
+    eq('meds: a time of day in use cannot be removed', [Med.slotInUse(meds, 'c_bed', '2026-12-24'), Med.slotInUse(meds, 'c_zzz', '2026-12-24'), Med.slotInUse([mk({ slots: ['c_bed'], until: '2026-12-01' })], 'c_bed', '2026-12-24')], [true, false, false]);
+  }
   {
     const concepts: any[] = (scienceData as any).concepts;
     const map = conceptsToMap(concepts);

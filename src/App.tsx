@@ -79,6 +79,7 @@ import { toDate as toDateSafe } from './utils/todayLogic';
 import { success as hapticSuccess, thud as hapticThud } from './utils/haptics';
 import MoreView from './components/MoreView';
 import MindMapView from './components/MindMapView';
+import MedicineTab from './components/MedicineTab';
 // The maths screen pulls in a 3D library, so it is only loaded when opened.
 const MathLab = lazy(() => import('./components/MathLab'));
 import { signOut } from 'firebase/auth';
@@ -887,7 +888,7 @@ const todayAreaData = (tasks: Task[], tags: Tag[]) => {
   return { label: 'Last 7 days', data: run(startOfDay(subDays(now, 6)), endOfDay(now)) };
 };
 
-type Tab = 'today' | 'more' | 'tasks' | 'routines' | 'credit' | 'expenses' | 'analytics' | 'lists' | 'vault' | 'renewals' | 'calories' | 'vehicle' | 'inventory' | 'battery' | 'mindmap' | 'mathlab';
+type Tab = 'today' | 'more' | 'tasks' | 'routines' | 'credit' | 'expenses' | 'analytics' | 'lists' | 'vault' | 'renewals' | 'calories' | 'vehicle' | 'inventory' | 'battery' | 'mindmap' | 'mathlab' | 'medicine';
 
 // Bottom-bar groups: each group holds related modules, shown as chips under the header.
 type GroupId = 'today' | 'tasks' | 'money' | 'life' | 'more';
@@ -905,11 +906,12 @@ const MODULES: Record<string, { label: string; feature: AppFeature | null }> = {
   lists: { label: 'Lists', feature: 'lists' },
   mindmap: { label: 'Mind map', feature: null },
   mathlab: { label: 'Math lab', feature: null },
+  medicine: { label: 'Medicines', feature: null },
 };
 const GROUP_MODULES: Record<'tasks' | 'money' | 'life', Tab[]> = {
   tasks: ['tasks', 'routines', 'analytics'],
   money: ['expenses', 'credit'],
-  life: ['renewals', 'calories', 'vehicle', 'inventory', 'battery', 'lists', 'mindmap', 'mathlab'],
+  life: ['renewals', 'calories', 'vehicle', 'inventory', 'battery', 'lists', 'medicine', 'mindmap', 'mathlab'],
 };
 const groupOf = (tab: Tab): GroupId => {
   if (tab === 'today' || tab === 'more') return tab;
@@ -917,7 +919,7 @@ const groupOf = (tab: Tab): GroupId => {
   for (const g of ['tasks', 'money', 'life'] as const) if (GROUP_MODULES[g].includes(tab)) return g;
   return 'today';
 };
-const TAB_TITLES: Partial<Record<Tab, string>> = { today: 'Today', more: 'More', tasks: 'Tasks', routines: 'Routines', analytics: 'Growth', expenses: 'Finance', credit: 'Calculators', renewals: 'Renewals', calories: 'Nutrition', vehicle: 'Vehicle', inventory: 'Inventory', battery: 'Battery', lists: 'Lists', mindmap: 'Mind map', mathlab: 'Math lab', vault: 'Tasks' };
+const TAB_TITLES: Partial<Record<Tab, string>> = { today: 'Today', more: 'More', tasks: 'Tasks', routines: 'Routines', analytics: 'Growth', expenses: 'Finance', credit: 'Calculators', renewals: 'Renewals', calories: 'Nutrition', vehicle: 'Vehicle', inventory: 'Inventory', battery: 'Battery', lists: 'Lists', mindmap: 'Mind map', mathlab: 'Math lab', medicine: 'Medicines', vault: 'Tasks' };
 type TimeRange = 'today' | 'yesterday' | 'week' | 'month' | 'year' | 'custom';
 
 const tagFixTried = new Set<string>();
@@ -1690,6 +1692,9 @@ export default function App() {
           )}
           {activeTab === 'battery' && (
             <BatteryTab />
+          )}
+          {activeTab === 'medicine' && (
+            <MedicineTab />
           )}
           {activeTab === 'mindmap' && (
             <MindMapView />

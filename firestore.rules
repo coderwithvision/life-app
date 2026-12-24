@@ -376,6 +376,36 @@ service cloud.firestore {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
 
+    // Medicines: people being cared for, their medicines, what was taken (one document per person per month), and settings.
+    match /med_people/{personId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && incoming().name is string && incoming().name.size() <= 80;
+      allow update: if isSignedIn() && existing().userId == request.auth.uid && incoming().userId == request.auth.uid && incoming().name is string && incoming().name.size() <= 80;
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /med_meds/{medId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && incoming().name is string && incoming().name.size() <= 120
+                    && incoming().personId is string && incoming().groupId is string && incoming().slots is list && incoming().slots.size() <= 30;
+      allow update: if isSignedIn() && existing().userId == request.auth.uid && incoming().userId == request.auth.uid && incoming().slots is list && incoming().slots.size() <= 30;
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /med_logs/{logId} {
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && incoming().entries is map && incoming().entries.size() <= 3000;
+      allow update: if isSignedIn() && existing().userId == request.auth.uid && incoming().userId == request.auth.uid && incoming().entries is map && incoming().entries.size() <= 3000;
+      allow delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /med_settings/{userId} {
+      allow read, write: if isSignedIn() && userId == request.auth.uid;
+    }
+
     match /user_sessions/{userId} {
       allow read, write: if isSignedIn() && request.auth.uid == userId;
     }

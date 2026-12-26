@@ -86,7 +86,7 @@ export async function updatePerson(id: string, patch: { name?: string; emoji?: s
 
 // ------------------------------------------------------------------ medicines
 
-export interface NewMed { personId: string; name: string; dose: string; slots: string[]; days?: number[]; since: string; until?: string; note?: string }
+export interface NewMed { personId: string; name: string; kind?: string; unit?: string; amount?: string; dose: string; slots: string[]; days?: number[]; since: string; until?: string; note?: string }
 
 export async function addMed(m: NewMed): Promise<string> {
   const userId = uidOrThrow();
@@ -95,14 +95,14 @@ export async function addMed(m: NewMed): Promise<string> {
   if (!m.slots.length) throw new Error('Please choose when it is taken');
   const ref = doc(collection(db, MEDS));
   await setDoc(ref, clean({
-    userId, personId: m.personId, groupId: ref.id, name, dose: cleanName(m.dose, 40), slots: m.slots,
+    userId, personId: m.personId, groupId: ref.id, name, kind: m.kind || undefined, unit: m.unit || undefined, amount: m.amount || undefined, dose: cleanName(m.dose, 40), slots: m.slots,
     days: m.days && m.days.length && m.days.length < 7 ? [...m.days].sort() : [], since: m.since, until: m.until,
     note: (m.note || '').trim().slice(0, 200),
   }));
   return ref.id;
 }
 
-/** Saves an edit. A new dose, time or weekdays starts a new version from today, so what was taken before stays as it was. */
+/** Saves an edit. A new dose, time or weekdays starts a new version from the chosen day (today unless `patch.effective` says otherwise), so what was taken before stays as it was. */
 export async function saveMedEdit(old: Med, patch: EditPatch, today: string): Promise<void> {
   const userId = uidOrThrow();
   if (patch.name !== undefined && !cleanName(patch.name)) throw new Error('Please type the medicine name');
@@ -135,7 +135,7 @@ export async function stopMed(m: Med, today: string): Promise<void> {
 export async function restartMed(m: Med, today: string): Promise<void> {
   const userId = uidOrThrow();
   await addDoc(collection(db, MEDS), clean({
-    userId, personId: m.personId, groupId: m.groupId, name: m.name, dose: m.dose, slots: m.slots, days: m.days || [],
+    userId, personId: m.personId, groupId: m.groupId, name: m.name, kind: m.kind, unit: m.unit, amount: m.amount, dose: m.dose, slots: m.slots, days: m.days || [],
     since: today, note: m.note || '',
   }));
 }

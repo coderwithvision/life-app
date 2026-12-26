@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Check, ChevronDown, Clock, Plus, RotateCcw, Search, Settings2, Trash2 } from 'lucide-react';
 import {
-  MAX_CUSTOM_SLOTS, MAX_SLOT_LABEL, SLOT_SUGGESTIONS, allSlots, cleanName, fmtClock, isCurrent, slotLabel, slotMinutes, suggestMedNames,
+  AMOUNT_CHIPS, MAX_CUSTOM_SLOTS, MAX_SLOT_LABEL, MED_KINDS, MED_UNITS, SLOT_SUGGESTIONS, addDays, allSlots, cleanName, composeDose, fmtClock, isCurrent, kindOf, laterVersion, medTitle, parseAmount, parseDose, pickVersion, slotLabel, slotMinutes, suggestMedNames, unitOf,
   type CustomSlot, type Med, type MedSettings, type Person,
 } from '../utils/medLogic';
 import { addMed, newSlotId, restartMed, saveMedEdit, saveSettings, stopMed, updatePerson } from '../services/medService';
@@ -9,7 +9,6 @@ import { BIG_INPUT, HINT, LABEL, Sheet } from './medUi';
 import { tap } from '../utils/haptics';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DOSES = ['1 tablet', '½ tablet', '2 tablets', '1 capsule', '5 ml', '10 ml', '1 drop', '2 puffs', '1 injection'];
 
 const daysText = (days?: number[]) => (!days || !days.length || days.length >= 7 ? 'Every day' : days.map((d) => DAYS[d]).join(', '));
 
@@ -86,7 +85,12 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
 }) {
   const stopped = !!med && !isCurrent(med, today);
   const [name, setName] = useState(med?.name || '');
-  const [dose, setDose] = useState(med?.dose || '');
+  const startDose = useMemo(() => (med?.unit ? { unit: med.unit, amount: med.amount || '' } : parseDose(med?.dose || '') || { unit: '', amount: '' }), [med]);
+  const [kind, setKind] = useState(med?.kind || '');
+  const [unit, setUnit] = useState(startDose.unit);
+  const [amount, setAmount] = useState(startDose.amount);
+  const [oldDose] = useState(med?.dose || ''); // an older dose that cannot be split into a unit and an amount is kept as it is until changed
+  const [effective, setEffective] = useState(today); // the day a change to the dose, timings or days starts
   const [slots, setSlots] = useState<string[]>(med?.slots || []);
   const [days, setDays] = useState<number[]>(med?.days || []);
   const [since, setSince] = useState(med?.since || today);
@@ -105,7 +109,19 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
   const eff: MedSettings = { meals: settings.meals, customSlots: customAll };
   const same = !med ? personMeds.find((m) => isCurrent(m, today) && m.name.toLowerCase() === name.trim().toLowerCase()) : null;
   const suggestions = !med && name.trim() ? suggestMedNames(personMeds, name, 4) : [];
-  const timingWillChange = !!med && !stopped && med.since < today;
+  const untouched = !!med && unit === startDose.unit && amount === startDose.amount; // an older free-text dose stays word for word until changed
+  const doseText = untouched ? med!.dose : unit ? composeDose(unit, amount) : '';
+  const later = med ? laterVersion(personMeds, med) : undefined;
+  const sameSetOf = (a: (string | number)[], b: (string | number)[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  const normDays = (d?: number[]) => (d && d.length && d.length < 7 ? d : []);
+  const timingChanged = !!med && (doseText !== med.dose || !sameSetOf(slots, med.slots) || !sameSetOf(normDays(days), normDays(med.days)));
+  const timingWillChange = !!med && !stopped && med.since < effective && timingChanged;
+  const pickKind = (id: string) => {
+    tap();
+    const k = kindOf(id);
+    setKind(kind === id ? '' : id);
+    if (kind !== id && k && !unit) setUnit(k.unit); // a sensible unit comes with the type, still changeable
+  };
 
   const toggleSlot = (id: string) => { tap(); setSlots((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])); };
   const addOther = async () => {
@@ -125,7 +141,11 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
     setErr('');
     if (!cleanName(name)) { setErr('Please type the medicine name.'); return; }
     if (!slots.length) { setErr('Please choose when it is taken.'); return; }
+    if (!unit && !(med && !startDose.unit && oldDose)) { setErr('Please choose the unit of the dose.'); return; }
+    if (unit && parseAmount(amount) === null) { setErr('Please enter how much, for example 500 or 1.'); return; }
     if (until && until < since) { setErr('The last day cannot be before the first day.'); return; }
+    if (med && timingChanged && effective < since && !stopped) { setErr('The change cannot start before the first day.'); return; }
+    if (med && timingChanged && later && effective >= later.since) { setErr(`A change is already planned from ${later.since}. Choose a day before that, or edit that planned change.`); return; }
     if (med) {
       // an earlier version of the same medicine must have ended before this one starts
       const before = personMeds.filter((m) => m.groupId === med.groupId && m.id !== med.id && m.since < med.since).map((m) => m.until || m.since);
@@ -135,11 +155,11 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
     setBusy(true);
     try {
       if (!med) {
-        await addMed({ personId: person.id, name, dose, slots, days, since, until: until || undefined, note });
-        toast(`${cleanName(name)} added for ${person.name}`);
+        await addMed({ personId: person.id, name, kind, unit, amount: unit ? amount.trim() : '', dose: doseText, slots, days, since, until: until || undefined, note });
+        toast(`${medTitle({ name: cleanName(name), kind })} added for ${person.name}`);
       } else {
-        await saveMedEdit(med, { name, dose, slots, days, note, since, until: until || null }, today);
-        toast(timingWillChange ? 'Saved. The new timings start today; the past is kept.' : 'Saved');
+        await saveMedEdit(med, { name, kind, unit, amount: unit ? amount.trim() : undefined, dose: doseText, slots, days, note, since, effective: timingChanged ? effective : undefined, until: until || null }, today);
+        toast(timingWillChange ? `Saved. The change starts ${effective === today ? 'today' : effective}; the past is kept.` : 'Saved');
       }
       onClose();
     } catch (e: any) { setErr(e?.message || 'Could not save. Please try again.'); setBusy(false); }
@@ -148,17 +168,17 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
   const stop = async () => {
     if (!med) return;
     setBusy(true);
-    try { await stopMed(med, today); toast(`${med.name} stopped. Its history is kept.`); onClose(); } catch (e: any) { setErr(e?.message || 'Could not stop it'); setBusy(false); }
+    try { await stopMed(med, today); toast(`${medTitle(med)} stopped. Its history is kept.`); onClose(); } catch (e: any) { setErr(e?.message || 'Could not stop it'); setBusy(false); }
   };
   const restart = async () => {
     if (!med) return;
     setBusy(true);
-    try { await restartMed(med, today); toast(`${med.name} started again from today`); onClose(); } catch (e: any) { setErr(e?.message || 'Could not restart it'); setBusy(false); }
+    try { await restartMed(med, today); toast(`${medTitle(med)} started again from today`); onClose(); } catch (e: any) { setErr(e?.message || 'Could not restart it'); setBusy(false); }
   };
 
   if (stopped && med) {
     return (
-      <Sheet title={med.name} onClose={onClose} footer={<>
+      <Sheet title={medTitle(med)} onClose={onClose} footer={<>
         {err && <p className="text-[16px] font-bold text-rose-600">{err}</p>}
         <button disabled={busy} onClick={restart} className="w-full h-16 rounded-2xl bg-emerald-600 text-white text-[20px] font-black flex items-center justify-center gap-2 disabled:opacity-40 active:scale-[0.98] transition"><RotateCcw size={22} /> Start again from today</button>
       </>}>
@@ -179,7 +199,7 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
         {err && <p className="text-[16px] font-bold text-rose-600">{err}</p>}
         {confirmStop ? (
           <div className="rounded-2xl bg-rose-50 border-2 border-rose-200 p-3 space-y-2.5">
-            <p className="text-[17px] font-bold text-rose-900 leading-snug">Stop {med?.name}? It will no longer appear each day. Nothing is deleted, and past records stay in the reports.</p>
+            <p className="text-[17px] font-bold text-rose-900 leading-snug">Stop {med ? medTitle(med) : ''}? It will no longer appear each day. Nothing is deleted, and past records stay in the reports.</p>
             <div className="grid grid-cols-2 gap-2.5">
               <button onClick={() => setConfirmStop(false)} className="h-14 rounded-xl bg-white text-slate-800 text-[18px] font-black border border-slate-200">Keep it</button>
               <button disabled={busy} onClick={stop} className="h-14 rounded-xl bg-rose-600 text-white text-[18px] font-black disabled:opacity-40">Yes, stop it</button>
@@ -193,20 +213,51 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
         )}
       </>}>
       <div>
-        <label className={LABEL}>Medicine name</label>
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="For example: Metformin" className={BIG_INPUT} autoFocus={!med} />
-        {suggestions.length > 0 && (
-          <div className="flex flex-wrap gap-2 mt-2">{suggestions.map((s) => <button key={s} onClick={() => setName(s)} className="h-11 px-4 rounded-full bg-slate-100 text-slate-700 text-[16px] font-black">{s}</button>)}</div>
-        )}
-        {same && <p className="mt-2 text-[16px] font-bold text-amber-700">{same.name} is already in {person.name}'s list. You can still add it, for example for a different time.</p>}
+        <label className={LABEL}>Type of medicine</label>
+        <div className="grid grid-cols-3 gap-2">
+          {MED_KINDS.map((k) => (
+            <button key={k.id} onClick={() => pickKind(k.id)} aria-pressed={kind === k.id}
+              className={`min-h-[56px] rounded-2xl border-2 px-2 py-1.5 text-center leading-tight ${kind === k.id ? 'bg-emerald-50 border-emerald-500' : 'bg-white border-slate-200'}`}>
+              <span className="block text-[18px] font-black text-slate-900">{k.abbr || 'Other'}</span>
+              {k.abbr && k.abbr.toLowerCase() !== k.label.toLowerCase() && <span className="block text-[12px] font-bold text-slate-500">{k.label}</span>}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div>
-        <label className={LABEL}>Dose</label>
-        <input value={dose} onChange={(e) => setDose(e.target.value)} maxLength={40} placeholder="For example: 500 mg, or 1 tablet" className={BIG_INPUT} />
-        <div className="flex flex-wrap gap-2 mt-2">
-          {DOSES.map((d) => <button key={d} onClick={() => setDose(d)} className={`h-11 px-4 rounded-full text-[16px] font-black ${dose === d ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{d}</button>)}
+        <label className={LABEL}>Medicine name</label>
+        <div className="flex items-stretch gap-2">
+          {kindOf(kind)?.abbr ? <span className="shrink-0 min-w-[64px] px-3 rounded-2xl bg-slate-900 text-white text-[19px] font-black flex items-center justify-center">{kindOf(kind)!.abbr}</span> : null}
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="For example: Metformin" className={`${BIG_INPUT} min-w-0`} autoFocus={!med} />
         </div>
+        {suggestions.length > 0 && (
+          <div className="flex flex-wrap gap-2 mt-2">{suggestions.map((s) => <button key={s} onClick={() => setName(s)} className="h-11 px-4 rounded-full bg-slate-100 text-slate-700 text-[16px] font-black">{s}</button>)}</div>
+        )}
+        {same && <p className="mt-2 text-[16px] font-bold text-amber-700">{medTitle(same)} is already in {person.name}'s list. You can still add it, for example for a different time.</p>}
+      </div>
+
+      <div>
+        <label className={LABEL}>Dose: first the unit</label>
+        <div className="grid grid-cols-4 gap-2">
+          {MED_UNITS.map((u) => (
+            <button key={u.id} onClick={() => { tap(); setUnit(u.id); }} aria-pressed={unit === u.id}
+              className={`min-h-[52px] rounded-xl border-2 px-1 text-[16px] font-black leading-tight ${unit === u.id ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700'}`}>{u.label}</button>
+          ))}
+        </div>
+        {!unit && med && !startDose.unit && oldDose && <p className={`${HINT} mt-2`}>Current dose: {oldDose}. Choose a unit above to set it again.</p>}
+        {unit && (
+          <div className="mt-3 space-y-2">
+            <label className="block text-[17px] font-black text-slate-800">How many {unitOf(unit)?.plural || unitOf(unit)?.label}?</label>
+            <input value={amount} onChange={(e) => setAmount(e.target.value)} maxLength={10} inputMode="decimal" placeholder="For example: 500" className={BIG_INPUT} />
+            <div className="flex flex-wrap gap-2">
+              {(AMOUNT_CHIPS[unit] || []).map((a) => (
+                <button key={a} onClick={() => { tap(); setAmount(a); }} className={`h-11 min-w-[52px] px-4 rounded-full text-[17px] font-black ${amount.trim() === a ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{a}</button>
+              ))}
+            </div>
+            {doseText ? <p className="text-[19px] font-black text-emerald-700">Dose: {doseText}</p> : amount.trim() ? <p className="text-[16px] font-bold text-rose-600">Please enter a number, like 500, 2.5 or ½.</p> : null}
+          </div>
+        )}
       </div>
 
       <div>
@@ -251,7 +302,6 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
             <button disabled={!cleanName(otherText)} onClick={addOther} className="w-full h-14 rounded-2xl bg-slate-900 text-white text-[18px] font-black disabled:opacity-40">Add this timing</button>
           </div>
         )}
-        {timingWillChange && <p className={`${HINT} mt-2`}>If you change the dose, timings or days, the new ones start today. What was ticked before stays exactly as it was.</p>}
       </div>
 
       <div>
@@ -265,6 +315,21 @@ function MedForm({ med, person, personMeds, settings, today, onClose, toast }: {
         </div>
         {days.length > 0 && days.length < 7 && <p className={`${HINT} mt-1.5`}>Only on {daysText(days)}.</p>}
       </div>
+
+      {med && !stopped && (
+        <div className={`rounded-2xl border-2 p-3 space-y-2.5 ${timingChanged ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-200'}`}>
+          <label className="block text-[18px] font-black text-slate-900">Date of this change</label>
+          <p className={HINT}>{timingChanged ? 'The new dose, timings or days start on this day. What was ticked before stays exactly as it was.' : 'Used only if you change the dose, timings or days.'}</p>
+          <input type="date" value={effective} min={med.since} onChange={(e) => e.target.value && setEffective(e.target.value)} className={BIG_INPUT} />
+          <div className="grid grid-cols-3 gap-2">
+            {([['Yesterday', addDays(today, -1)], ['Today', today], ['Tomorrow', addDays(today, 1)]] as const).map(([label, d]) => (
+              <button key={label} onClick={() => setEffective(d < med.since ? med.since : d)} className={`h-12 rounded-xl text-[16px] font-black ${effective === d ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-700'}`}>{label}</button>
+            ))}
+          </div>
+          {timingChanged && effective < today && <p className="text-[15px] font-bold text-amber-800">This is a past date. Days since then use the new timings, so check them in the Report.</p>}
+          {later && <p className="text-[15px] font-bold text-slate-700">A change is already planned from {later.since} ({later.dose || 'dose not set'}).</p>}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3">
         <div>
@@ -299,19 +364,15 @@ export function MedicineManage({ person, people, allMeds, settings, today, toast
 
   const mine = useMemo(() => allMeds.filter((m) => m.personId === person.id), [allMeds, person.id]);
   const search = q.trim().toLowerCase();
-  const match = (m: Med) => !search || m.name.toLowerCase().includes(search) || m.dose.toLowerCase().includes(search);
+  const match = (m: Med) => !search || medTitle(m).toLowerCase().includes(search) || m.dose.toLowerCase().includes(search);
 
   // One entry per medicine: the version in force (or the latest one, for a stopped medicine).
   const { current, stopped } = useMemo(() => {
-    const byGroup = new Map<string, Med>();
-    for (const m of mine) {
-      const g = byGroup.get(m.groupId);
-      const better = !g || (isCurrent(m, today) && !isCurrent(g, today)) || (isCurrent(m, today) === isCurrent(g, today) && m.since > g.since);
-      if (better) byGroup.set(m.groupId, m);
-    }
-    const all = [...byGroup.values()];
+    const byGroup = new Map<string, Med[]>();
+    for (const m of mine) byGroup.set(m.groupId, [...(byGroup.get(m.groupId) || []), m]);
+    const all = [...byGroup.values()].map((v) => pickVersion(v, today));
     return {
-      current: all.filter((m) => isCurrent(m, today)).sort((a, b) => a.name.localeCompare(b.name)),
+      current: all.filter((m) => isCurrent(m, today)).sort((a, b) => medTitle(a).localeCompare(medTitle(b))),
       stopped: all.filter((m) => !isCurrent(m, today)).sort((a, b) => (b.until || '').localeCompare(a.until || '')),
     };
   }, [mine, today]);
@@ -323,7 +384,7 @@ export function MedicineManage({ person, people, allMeds, settings, today, toast
   const card = (m: Med, quiet = false) => (
     <button key={m.id} onClick={() => setForm(m)} className={`w-full text-left rounded-2xl border-2 px-4 py-3.5 min-h-[72px] active:scale-[0.99] transition ${quiet ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200'}`}>
       <span className="flex items-baseline gap-2 flex-wrap">
-        <span className="text-[21px] font-black text-slate-900 leading-tight break-words">{m.name}</span>
+        <span className="text-[21px] font-black text-slate-900 leading-tight break-words">{medTitle(m)}</span>
         <span className="text-[17px] font-bold text-slate-600">{m.dose}</span>
       </span>
       <span className="block text-[16px] font-bold text-slate-500 leading-snug mt-0.5">
@@ -332,6 +393,7 @@ export function MedicineManage({ person, people, allMeds, settings, today, toast
         {m.until && m.until >= today ? ` · until ${m.until}` : ''}
         {m.since > today ? ` · starts ${m.since}` : ''}
       </span>
+      {(() => { const n = laterVersion(mine, m); return n ? <span className="block text-[15px] font-black text-amber-700 mt-0.5">Changes on {n.since}: {n.dose || 'new timings'}</span> : null; })()}
     </button>
   );
 

@@ -98,13 +98,136 @@ export interface Med {
   groupId: string; // the same for every version of one medicine
   personId: string;
   name: string;
-  dose: string;
+  kind?: string; // type of medication: MED_KINDS id (tab, cap, inj...)
+  dose: string; // the dose as words, e.g. "500 mg" or "1 tablet" (made from unit + amount; older medicines only have this)
+  unit?: string; // MED_UNITS id
+  amount?: string; // how much of the unit, e.g. "500", "½", "2.5"
   slots: string[];
   days?: number[]; // 0 = Sunday ... 6; none = every day
   since: string; // first day (inclusive)
   until?: string; // last day (inclusive); none = still taken
   note?: string;
 }
+
+// ---------------------------------------------------------------- type of medication, dose unit and amount
+
+export interface MedKind { id: string; label: string; abbr: string; unit: string }
+/** Types of medication, with the short form used on prescriptions and the unit that usually goes with it. */
+export const MED_KINDS: MedKind[] = [
+  { id: 'tab', label: 'Tablet', abbr: 'Tab', unit: 'tablet' },
+  { id: 'cap', label: 'Capsule', abbr: 'Cap', unit: 'capsule' },
+  { id: 'syp', label: 'Syrup / liquid', abbr: 'Syp', unit: 'ml' },
+  { id: 'inj', label: 'Injection', abbr: 'Inj', unit: 'unit' },
+  { id: 'neb', label: 'Nebulizer', abbr: 'Neb', unit: 'ml' },
+  { id: 'inh', label: 'Inhaler', abbr: 'Inh', unit: 'puff' },
+  { id: 'eye', label: 'Eye drops', abbr: 'Eye drops', unit: 'drop' },
+  { id: 'ear', label: 'Ear drops', abbr: 'Ear drops', unit: 'drop' },
+  { id: 'nasal', label: 'Nasal drops / spray', abbr: 'Nasal', unit: 'spray' },
+  { id: 'drops', label: 'Oral drops', abbr: 'Drops', unit: 'drop' },
+  { id: 'oint', label: 'Cream / ointment', abbr: 'Oint', unit: 'application' },
+  { id: 'gel', label: 'Gel', abbr: 'Gel', unit: 'application' },
+  { id: 'pwd', label: 'Powder / sachet', abbr: 'Pwd', unit: 'sachet' },
+  { id: 'patch', label: 'Patch', abbr: 'Patch', unit: 'patch' },
+  { id: 'supp', label: 'Suppository', abbr: 'Supp', unit: 'suppository' },
+  { id: 'other', label: 'Other', abbr: '', unit: 'tablet' },
+];
+export const kindOf = (id?: string): MedKind | undefined => MED_KINDS.find((k) => k.id === id);
+
+export interface MedUnit { id: string; label: string; plural?: string; short?: string }
+/** Units a dose can be given in. `plural` is used when the amount is more than one; no plural = the word never changes (mg, ml). */
+export const MED_UNITS: MedUnit[] = [
+  { id: 'mg', label: 'mg' },
+  { id: 'mcg', label: 'mcg' },
+  { id: 'g', label: 'g' },
+  { id: 'ml', label: 'ml' },
+  { id: 'unit', label: 'unit', plural: 'units' },
+  { id: 'tablet', label: 'tablet', plural: 'tablets' },
+  { id: 'capsule', label: 'capsule', plural: 'capsules' },
+  { id: 'drop', label: 'drop', plural: 'drops' },
+  { id: 'puff', label: 'puff', plural: 'puffs' },
+  { id: 'spray', label: 'spray', plural: 'sprays' },
+  { id: 'tsp', label: 'tsp' },
+  { id: 'tbsp', label: 'tbsp' },
+  { id: 'sachet', label: 'sachet', plural: 'sachets' },
+  { id: 'patch', label: 'patch', plural: 'patches' },
+  { id: 'application', label: 'application', plural: 'applications' },
+  { id: 'suppository', label: 'suppository', plural: 'suppositories' },
+];
+export const unitOf = (id?: string): MedUnit | undefined => MED_UNITS.find((u) => u.id === id);
+
+/** Handy amounts to tap for each unit. */
+export const AMOUNT_CHIPS: Record<string, string[]> = {
+  mg: ['2.5', '5', '10', '20', '25', '40', '50', '75', '100', '250', '500', '1000'],
+  mcg: ['25', '50', '75', '100', '125', '150', '200', '500'],
+  g: ['0.5', '1', '2', '5', '10'],
+  ml: ['2.5', '5', '10', '15', '20'],
+  unit: ['4', '6', '8', '10', '12', '16', '20', '30'],
+  tablet: ['¼', '½', '1', '1½', '2', '3', '4'],
+  capsule: ['1', '2', '3', '4'],
+  drop: ['1', '2', '3', '4', '5'],
+  puff: ['1', '2', '3', '4'],
+  spray: ['1', '2', '3'],
+  tsp: ['½', '1', '2'],
+  tbsp: ['½', '1', '2'],
+  sachet: ['½', '1', '2'],
+  patch: ['1'],
+  application: ['1', '2'],
+  suppository: ['1'],
+};
+
+const FRACTIONS: Record<string, number> = { '¼': 0.25, '½': 0.5, '¾': 0.75, '⅓': 1 / 3, '⅔': 2 / 3 };
+/** "½", "1/2", "1 1/2", "1½", "2.5", "2,5" -> a number; anything else (or zero, or huge) -> null. */
+export function parseAmount(raw: string): number | null {
+  let t = (raw || '').trim().replace(',', '.');
+  if (!t) return null;
+  let total = 0;
+  for (const [ch, v] of Object.entries(FRACTIONS)) if (t.includes(ch)) { total += v; t = t.replace(ch, ' ').trim(); }
+  const parts = t.split(/\s+/).filter(Boolean);
+  for (const part of parts) {
+    const f = part.match(/^(\d+)\/(\d+)$/);
+    if (f) { if (Number(f[2]) === 0) return null; total += Number(f[1]) / Number(f[2]); continue; }
+    if (!/^\d*\.?\d+$/.test(part)) return null;
+    total += Number(part);
+  }
+  return total > 0 && total <= 100000 ? total : null;
+}
+
+/** A number as it reads best: 0.5 -> "½", 1.5 -> "1½", 2.5 mg stays "2.5" (decimals are clearer for mg/ml). */
+export function fmtAmount(n: number, unit?: string): string {
+  const whole = Math.floor(n + 1e-9);
+  const frac = Math.round((n - whole) * 100) / 100;
+  const words: Record<string, string> = { '0.25': '¼', '0.5': '½', '0.75': '¾' };
+  const countable = !unit || ['tablet', 'capsule', 'tsp', 'tbsp', 'sachet'].includes(unit);
+  if (countable && words[String(frac)]) return `${whole || ''}${words[String(frac)]}`;
+  return String(Math.round(n * 1000) / 1000);
+}
+
+/** The words for a dose: composeDose('mg', '500') = "500 mg", composeDose('tablet', '2') = "2 tablets". */
+export function composeDose(unit: string, amount: string): string {
+  const u = unitOf(unit);
+  const n = parseAmount(amount);
+  if (!u || n === null) return '';
+  const shown = fmtAmount(n, unit);
+  return `${shown} ${n > 1 && u.plural ? u.plural : u.label}`.slice(0, MAX_DOSE);
+}
+
+/** Reads an older free-text dose ("500mg", "1 tablet", "½ tab") back into a unit and an amount, or null if it cannot. */
+export function parseDose(dose: string): { unit: string; amount: string } | null {
+  const m = (dose || '').trim().toLowerCase().match(/^([\d.,/\s¼½¾⅓⅔]+?)\s*([a-z]+)\.?$/);
+  if (!m) return null;
+  const n = parseAmount(m[1]);
+  if (n === null) return null;
+  const word = m[2];
+  const alias: Record<string, string> = { tab: 'tablet', tabs: 'tablet', cap: 'capsule', caps: 'capsule', iu: 'unit', units: 'unit', u: 'unit', teaspoon: 'tsp', teaspoons: 'tsp', tablespoon: 'tbsp', tablespoons: 'tbsp', gm: 'g', gram: 'g', grams: 'g', milligram: 'mg', milligrams: 'mg', microgram: 'mcg', micrograms: 'mcg', mcgs: 'mcg', mgs: 'mg', mls: 'ml' };
+  const unit = unitOf(alias[word] || word)?.id || MED_UNITS.find((u) => u.plural === word)?.id;
+  return unit ? { unit, amount: fmtAmount(n, unit) } : null;
+}
+
+/** The name as written on a prescription: "Tab Metformin", "Inj Insulin". */
+export const medTitle = (m: { name: string; kind?: string }): string => {
+  const abbr = kindOf(m.kind)?.abbr;
+  return abbr ? `${abbr} ${m.name}` : m.name;
+};
 
 export const MAX_NAME = 60;
 export const MAX_DOSE = 40;
@@ -119,7 +242,7 @@ export function activeOn(m: Med, day: string): boolean {
 
 export const isCurrent = (m: Med, today: string): boolean => !m.until || (m.until >= today && m.until >= m.since);
 
-export interface EditPatch { since?: string; name?: string; dose?: string; slots?: string[]; days?: number[]; note?: string; until?: string | null }
+export interface EditPatch { since?: string; effective?: string; name?: string; kind?: string; unit?: string; amount?: string; dose?: string; slots?: string[]; days?: number[]; note?: string; until?: string | null }
 
 const sameSet = (a: (string | number)[] = [], b: (string | number)[] = []) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 const normDays = (d?: number[]) => (d && d.length && d.length < 7 ? [...d].sort() : []);
@@ -131,24 +254,50 @@ const normDays = (d?: number[]) => (d && d.length && d.length < 7 ? [...d].sort(
 export function planEdit(old: Med, patch: EditPatch, today: string):
   | { kind: 'inplace'; update: Partial<Med> }
   | { kind: 'version'; closeId: string; closeUntil: string; create: Omit<Med, 'id'> } {
+  const start = patch.effective || today; // the day a new dose / timing starts: today unless the person picked another
   const next = {
     name: (patch.name ?? old.name).trim().slice(0, MAX_NAME),
     dose: (patch.dose ?? old.dose).trim().slice(0, MAX_DOSE),
+    kind: patch.kind ?? old.kind,
+    unit: patch.unit ?? old.unit,
+    amount: patch.amount ?? old.amount,
     slots: patch.slots ?? old.slots,
     days: patch.days ?? old.days,
     note: (patch.note ?? old.note ?? '').trim().slice(0, MAX_NOTE_LEN),
   };
   const timingChanged = next.dose !== old.dose || !sameSet(next.slots, old.slots) || !sameSet(normDays(next.days), normDays(old.days));
-  if (!timingChanged || old.since >= today) {
-    const update: Partial<Med> = { name: next.name, dose: next.dose, slots: next.slots, days: normDays(next.days), note: next.note };
+  const extra = (o: { kind?: string; unit?: string; amount?: string }) => {
+    const r: { kind?: string; unit?: string; amount?: string } = {};
+    if (o.kind) r.kind = o.kind;
+    if (o.unit) r.unit = o.unit;
+    if (o.amount) r.amount = o.amount;
+    return r;
+  };
+  if (!timingChanged || old.since >= start) {
+    const update: Partial<Med> = { name: next.name, dose: next.dose, ...extra(next), kind: next.kind || '', slots: next.slots, days: normDays(next.days), note: next.note };
     return { kind: 'inplace', update };
   }
   return {
     kind: 'version',
     closeId: old.id,
-    closeUntil: addDays(today, -1),
-    create: { groupId: old.groupId, personId: old.personId, name: next.name, dose: next.dose, slots: next.slots, days: normDays(next.days), note: next.note, since: today },
+    closeUntil: addDays(start, -1),
+    create: { groupId: old.groupId, personId: old.personId, name: next.name, dose: next.dose, ...extra(next), slots: next.slots, days: normDays(next.days), note: next.note, since: start },
   };
+}
+
+/** Which version of a medicine to show in the list: the one in force today, else the next one to start, else the last one that ran. */
+export function pickVersion(versions: Med[], today: string): Med {
+  const live = versions.filter((m) => isCurrent(m, today));
+  const now = live.filter((m) => m.since <= today).sort((a, b) => b.since.localeCompare(a.since))[0];
+  if (now) return now;
+  const next = live.sort((a, b) => a.since.localeCompare(b.since))[0];
+  if (next) return next;
+  return [...versions].sort((a, b) => (b.until || b.since).localeCompare(a.until || a.since))[0];
+}
+
+/** A change already planned for a later day (a version of the same medicine that starts after this one), if any. */
+export function laterVersion(versions: Med[], med: Med): Med | undefined {
+  return versions.filter((m) => m.groupId === med.groupId && m.id !== med.id && m.since > med.since && (!m.until || m.until >= m.since)).sort((a, b) => a.since.localeCompare(b.since))[0];
 }
 
 /** Stopping keeps every record; the medicine just stops appearing from today. */
@@ -282,7 +431,7 @@ export function buildReport(meds: Med[], logs: MonthLogs, from: string, to: stri
       if (shown.has(key)) continue;
       shown.add(key);
       const at = takenAt(logs, day, d.med.groupId, d.slot);
-      rows.push({ day, groupId: d.med.groupId, name: d.med.name, dose: d.med.dose, slot: d.slot, slotLabel: slotLabel(d.slot, settings.customSlots), status: statusOf(d.slot, day, now, settings, at !== undefined), at });
+      rows.push({ day, groupId: d.med.groupId, name: medTitle(d.med), dose: d.med.dose, slot: d.slot, slotLabel: slotLabel(d.slot, settings.customSlots), status: statusOf(d.slot, day, now, settings, at !== undefined), at });
     }
     // marked as taken although it was not in the schedule that day (an old version, a stopped medicine): still counts
     const entries = logs[monthOf(day)] || {};
@@ -291,14 +440,14 @@ export function buildReport(meds: Med[], logs: MonthLogs, from: string, to: stri
       if (!p || p.dd !== day.slice(8, 10) || shown.has(`${p.groupId}|${p.slot}`)) continue;
       const m = latest.get(p.groupId);
       shown.add(`${p.groupId}|${p.slot}`);
-      rows.push({ day, groupId: p.groupId, name: m?.name || 'Removed medicine', dose: m?.dose || '', slot: p.slot, slotLabel: slotLabel(p.slot, settings.customSlots), status: 'extra', at: entries[k] });
+      rows.push({ day, groupId: p.groupId, name: m ? medTitle(m) : 'Removed medicine', dose: m?.dose || '', slot: p.slot, slotLabel: slotLabel(p.slot, settings.customSlots), status: 'extra', at: entries[k] });
     }
   }
   rows.sort((a, b) => a.day.localeCompare(b.day) || slotMinutes(a.slot, settings) - slotMinutes(b.slot, settings) || a.name.localeCompare(b.name));
   const per = new Map<string, MedSummary>();
   for (const r of rows) {
     let s = per.get(r.groupId);
-    if (!s) { const m = latest.get(r.groupId); s = { groupId: r.groupId, name: m?.name || r.name, dose: m?.dose || r.dose, scheduled: 0, taken: 0, missed: 0, pending: 0, percent: null }; per.set(r.groupId, s); }
+    if (!s) { const m = latest.get(r.groupId); s = { groupId: r.groupId, name: m ? medTitle(m) : r.name, dose: m?.dose || r.dose, scheduled: 0, taken: 0, missed: 0, pending: 0, percent: null }; per.set(r.groupId, s); }
     s.scheduled++;
     if (r.status === 'taken' || r.status === 'extra') s.taken++;
     else if (r.status === 'missed') s.missed++;

@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Pencil, Plus, Use
 import { auth } from '../firebase';
 import { tap, success, warn } from '../utils/haptics';
 import {
-  PERSON_COLORS, PERSON_EMOJI, DEFAULT_SETTINGS, addDays, clockStr, dayStr, fmtClock, fmtHHMM, focusSlot, parseDay, planDay, slotMinutes, totalsOf,
+  PERSON_COLORS, PERSON_EMOJI, DEFAULT_SETTINGS, addDays, clockStr, dayStr, fmtClock, fmtHHMM, focusSlot, medTitle, parseDay, planDay, slotMinutes, totalsOf,
   type Med, type MedSettings, type Person, type SlotGroup,
 } from '../utils/medLogic';
 import { addPerson, markTaken, unmarkTaken, updatePerson, watchMeds, watchMonth, watchPeople, watchSettings } from '../services/medService';
@@ -63,12 +63,12 @@ function DoseRow({ item, locked, onSet }: { item: Item; locked: boolean; onSet: 
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!locked) onSet(!taken); } }}
         style={{ transform: `translateX(${dx}px)`, touchAction: 'pan-y', transition: dx === 0 ? 'transform .18s' : 'none' }}
         className={`relative flex items-center gap-3 border-2 rounded-2xl px-3 py-3 min-h-[76px] select-none ${look.box} ${locked ? 'opacity-70' : 'active:brightness-95'}`}
-        aria-label={`${item.med.name}, ${look.word}. Tap to ${taken ? 'undo' : 'mark as taken'}`}>
+        aria-label={`${medTitle(item.med)}, ${look.word}. Tap to ${taken ? 'undo' : 'mark as taken'}`}>
         <span className={`shrink-0 w-14 h-14 rounded-full flex items-center justify-center border-[3px] transition-colors ${taken ? 'bg-emerald-500 border-emerald-500 text-white' : item.status === 'missed' ? 'border-rose-400 bg-white text-transparent' : item.status === 'due' ? 'border-amber-500 bg-white text-transparent' : 'border-slate-300 bg-white text-transparent'}`}>
           <Check size={34} strokeWidth={4} />
         </span>
         <span className="flex-1 min-w-0">
-          <span className="block text-[21px] font-black text-slate-900 leading-tight break-words">{item.med.name}</span>
+          <span className="block text-[21px] font-black text-slate-900 leading-tight break-words">{medTitle(item.med)}</span>
           <span className="block text-[17px] font-bold text-slate-600 leading-snug">
             {item.med.dose || 'Dose not set'}
           </span>
@@ -248,7 +248,7 @@ export default function MedicineTab() {
     try {
       if (taken) { success(); await markTaken(person.id, day, doses, time); }
       else { tap(); await unmarkTaken(person.id, day, doses); }
-      const what = items.length === 1 ? items[0].med.name : `${items.length} medicines`;
+      const what = items.length === 1 ? medTitle(items[0].med) : `${items.length} medicines`;
       show(taken ? `${what} marked as taken` : `${what} marked as not taken`, {
         undo: () => { (taken ? unmarkTaken(person.id, day, doses) : markTaken(person.id, day, doses, time)).catch(() => {}); },
       });

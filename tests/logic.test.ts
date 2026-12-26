@@ -1123,6 +1123,26 @@ function vehicleTests() {
 
     eq('meds: name suggestions favour what is used most', Med.suggestMedNames([mk({ name: 'Aspirin' }), mk({ name: 'aspirin' }), mk({ name: 'Amlodipine' }), mk({ name: 'Calcium' })], 'a'), ['Aspirin', 'Amlodipine', 'Calcium']);
     eq('meds: a medicine stopped before it began is not current, one with a future end still is', [Med.isCurrent(mk({ since: '2026-12-24', until: '2026-12-23' }), '2026-12-24'), Med.isCurrent(mk({ until: '2026-12-30' }), '2026-12-24'), Med.isCurrent(mk({ until: '2026-12-23' }), '2026-12-24'), Med.activeOn(mk({ since: '2026-12-24', until: '2026-12-23' }), '2026-12-24')], [false, true, false, false]);
+    eq('dose amounts: fractions, decimals, comma decimals, nonsense', [Med.parseAmount('½'), Med.parseAmount('1/2'), Med.parseAmount('1 1/2'), Med.parseAmount('1½'), Med.parseAmount('2,5'), Med.parseAmount('500'), Med.parseAmount('0'), Med.parseAmount('abc'), Med.parseAmount('1/0'), Med.parseAmount('')], [0.5, 0.5, 1.5, 1.5, 2.5, 500, null, null, null, null]);
+    eq('dose words: units agree with the amount', [Med.composeDose('mg', '500'), Med.composeDose('tablet', '1'), Med.composeDose('tablet', '2'), Med.composeDose('tablet', '½'), Med.composeDose('tablet', '1.5'), Med.composeDose('ml', '2.5'), Med.composeDose('unit', '12'), Med.composeDose('patch', '2'), Med.composeDose('mg', ''), Med.composeDose('zz', '1')], ['500 mg', '1 tablet', '2 tablets', '½ tablet', '1½ tablets', '2.5 ml', '12 units', '2 patches', '', '']);
+    eq('old free-text doses are read back into a unit and amount', [Med.parseDose('500 mg'), Med.parseDose('500mg'), Med.parseDose('1 tablet'), Med.parseDose('½ tab'), Med.parseDose('2 caps'), Med.parseDose('10 IU'), Med.parseDose('1 tsp'), Med.parseDose('as needed'), Med.parseDose('')], [{ unit: 'mg', amount: '500' }, { unit: 'mg', amount: '500' }, { unit: 'tablet', amount: '1' }, { unit: 'tablet', amount: '½' }, { unit: 'capsule', amount: '2' }, { unit: 'unit', amount: '10' }, { unit: 'tsp', amount: '1' }, null, null]);
+    eq('every unit has chips, every kind a known default unit', [Med.MED_UNITS.every((u) => (Med.AMOUNT_CHIPS[u.id] || []).length > 0), Med.MED_KINDS.every((k) => !!Med.unitOf(k.unit))], [true, true]);
+    eq('type of medication comes before the name', [Med.medTitle({ name: 'Metformin', kind: 'tab' }), Med.medTitle({ name: 'Insulin', kind: 'inj' }), Med.medTitle({ name: 'Aspirin' }), Med.medTitle({ name: 'X', kind: 'other' })], ['Tab Metformin', 'Inj Insulin', 'Aspirin', 'X']);
+    eq('the report and the day list use the title with the type', [Med.buildReport([mk({ kind: 'tab', name: 'Metformin' })], {}, '2026-12-23', '2026-12-23', at(23), S).perMed[0].name, Med.buildReport([mk({ kind: 'tab', name: 'Metformin' })], {}, '2026-12-23', '2026-12-23', at(23), S).rows[0].name], ['Tab Metformin', 'Tab Metformin']);
+    {
+      const o = mk({ since: '2026-12-01', dose: '500 mg', unit: 'mg', amount: '500', kind: 'tab' });
+      const back = Med.planEdit(o, { dose: '1000 mg', unit: 'mg', amount: '1000', effective: '2026-12-20' }, '2026-12-24');
+      eq('a change can start on a day you pick (a few days back)', back.kind === 'version' && [back.closeUntil, back.create.since, back.create.dose, back.create.amount, back.create.kind], ['2026-12-19', '2026-12-20', '1000 mg', '1000', 'tab']);
+      const fut = Med.planEdit(o, { slots: ['after_dinner'], effective: '2027-01-05' }, '2026-12-24');
+      eq('or a day in the future', fut.kind === 'version' && [fut.closeUntil, fut.create.since], ['2027-01-04', '2027-01-05']);
+      eq('a change dated on or before the first day is just an edit', Med.planEdit(o, { dose: '2 tablets', effective: '2026-12-01' }, '2026-12-24').kind, 'inplace');
+      eq('no date given means today', (() => { const r = Med.planEdit(o, { dose: '1 tablet' }, '2026-12-24'); return r.kind === 'version' && r.create.since; })(), '2026-12-24');
+      eq('changing only the type or the name is never a new version', Med.planEdit(o, { kind: 'cap', name: 'X', effective: '2026-12-20' }, '2026-12-24').kind, 'inplace');
+      const v2 = mk({ id: 'v2', since: '2027-01-05', slots: ['after_dinner'] });
+      const stopped = mk({ id: 's', until: '2026-12-10' });
+      eq('the list shows the version in force, else the next one, else the last that ran', [Med.pickVersion([o, v2], '2026-12-24').id, Med.pickVersion([{ ...o, until: '2027-01-04' }, v2], '2027-01-06').id, Med.pickVersion([v2], '2026-12-24').id, Med.pickVersion([stopped], '2026-12-24').id], ['id1', 'v2', 'v2', 's']);
+      eq('a planned change after this version is found', [Med.laterVersion([o, v2], o)?.id, Med.laterVersion([o, v2], v2)?.id], ['v2', undefined]);
+    }
     eq('meds: a time of day in use cannot be removed', [Med.slotInUse(meds, 'c_bed', '2026-12-24'), Med.slotInUse(meds, 'c_zzz', '2026-12-24'), Med.slotInUse([mk({ slots: ['c_bed'], until: '2026-12-01' })], 'c_bed', '2026-12-24')], [true, false, false]);
   }
   {

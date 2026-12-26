@@ -66,17 +66,29 @@ export function watchMonth(personId: string, month: string, cb: (entries: Record
 
 // ------------------------------------------------------------------ people
 
-export async function addPerson(p: { name: string; emoji?: string; color?: string }): Promise<string> {
+export async function addPerson(p: { name: string; emoji?: string; color?: string; age?: number | null; gender?: 'M' | 'F' | null }, today?: string): Promise<string> {
   const userId = uidOrThrow();
   const name = cleanName(p.name, 40);
   if (!name) throw new Error('Please type a name');
-  const ref = await addDoc(collection(db, PEOPLE), clean({ userId, name, emoji: p.emoji, color: p.color, archived: false }));
+  const ref = await addDoc(collection(db, PEOPLE), clean({ userId, name, emoji: p.emoji, color: p.color, archived: false, ...ageFields(p.age, today), gender: p.gender || undefined }));
   return ref.id;
 }
 
-export async function updatePerson(id: string, patch: { name?: string; emoji?: string; color?: string; archived?: boolean }): Promise<void> {
+/** Age is kept as typed, with the day it was typed, so the printed report can show the age as it is on the day. */
+function ageFields(age: number | null | undefined, today?: string): { age?: number; ageOn?: string } {
+  if (age === null || age === undefined || !Number.isFinite(age)) return {};
+  const a = Math.min(120, Math.max(0, Math.floor(age)));
+  return { age: a, ageOn: today };
+}
+
+export async function updatePerson(id: string, patch: { name?: string; emoji?: string; color?: string; archived?: boolean; age?: number | null; gender?: 'M' | 'F' | null }, today?: string): Promise<void> {
   const userId = uidOrThrow();
-  const upd: any = { userId, ...patch };
+  const { age, gender, ...rest } = patch;
+  const upd: any = { userId, ...rest };
+  if (age !== undefined) {
+    if (age === null) { upd.age = deleteField(); upd.ageOn = deleteField(); } else Object.assign(upd, ageFields(age, today));
+  }
+  if (gender !== undefined) upd.gender = gender === null ? deleteField() : gender;
   if (patch.name !== undefined) {
     upd.name = cleanName(patch.name, 40);
     if (!upd.name) throw new Error('Please type a name');

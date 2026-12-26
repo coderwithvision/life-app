@@ -91,7 +91,17 @@ export function slotMinutes(id: string, s: MedSettings = DEFAULT_SETTINGS): numb
 
 // ---------------------------------------------------------------- people and medicines
 
-export interface Person { id: string; name: string; emoji?: string; color?: string; archived?: boolean }
+export type Gender = 'M' | 'F';
+export interface Person { id: string; name: string; emoji?: string; color?: string; archived?: boolean; age?: number; ageOn?: string; gender?: Gender }
+
+/** The age to show on a given day: the age that was typed in, plus the whole years since the day it was typed. */
+export function ageOnDay(p: { age?: number; ageOn?: string }, day: string): number | null {
+  if (p.age === undefined || p.age === null || !Number.isFinite(p.age) || p.age < 0) return null;
+  if (!p.ageOn || !/^\d{4}-\d{2}-\d{2}$/.test(p.ageOn) || day <= p.ageOn) return Math.floor(p.age);
+  let years = Number(day.slice(0, 4)) - Number(p.ageOn.slice(0, 4));
+  if (day.slice(5) < p.ageOn.slice(5)) years--;
+  return Math.floor(p.age) + Math.max(0, years);
+}
 
 export interface Med {
   id: string;
@@ -477,6 +487,23 @@ export const TICK = '✓';
 export const CROSS = '✗';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** "05 Dec 2026": two-digit day, for the printed report. */
+export const pdfDate = (s: string): string => `${s.slice(8, 10)} ${MONTHS[Number(s.slice(5, 7)) - 1]} ${s.slice(0, 4)}`;
+
+/** Short codes for the timings in the printed report: ES, BB, AB, BL, AL, BD, AD, and three letters for the person's own. */
+export function slotCodes(customSlots: CustomSlot[]): Record<string, string> {
+  const codes: Record<string, string> = { empty: 'ES', before_breakfast: 'BB', after_breakfast: 'AB', before_lunch: 'BL', after_lunch: 'AL', before_dinner: 'BD', after_dinner: 'AD' };
+  const used = new Set(Object.values(codes));
+  for (const c of customSlots) {
+    const letters = c.label.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    let code = letters.slice(0, 3) || 'OT';
+    let n = 2;
+    while (used.has(code)) code = `${(letters.slice(0, 2) || 'OT')}${n++}`;
+    used.add(code); codes[c.id] = code;
+  }
+  return codes;
+}
+
 /** "24 Dec 2026", the same in every language so a shared sheet reads the same everywhere. */
 export const sheetDate = (s: string): string => `${Number(s.slice(8, 10))} ${MONTHS[Number(s.slice(5, 7)) - 1]} ${s.slice(0, 4)}`;
 

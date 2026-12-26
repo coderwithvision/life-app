@@ -17,6 +17,8 @@ import * as MP from '../src/utils/mathPlot';
 import { addLayer, layerCount, setNativeBack, handleNativeBack } from '../src/utils/backStack';
 import { changedPositions, scheduleOrderSave } from '../src/utils/orderWrites';
 import * as Med from '../src/utils/medLogic';
+import { pdfGroups, chunkGroups, reportPdf } from '../src/utils/medPdf';
+import { textWidth, fitText } from '../src/lib/pdfLite';
 import { conceptsToMap, conceptNote, SCIENCE_MAP_TITLE } from '../src/utils/conceptMap';
 import scienceData from '../src/data/scienceConcepts.json';
 import * as MMu from '../src/utils/mindMap';
@@ -1142,6 +1144,25 @@ function vehicleTests() {
       const stopped = mk({ id: 's', until: '2026-12-10' });
       eq('the list shows the version in force, else the next one, else the last that ran', [Med.pickVersion([o, v2], '2026-12-24').id, Med.pickVersion([{ ...o, until: '2027-01-04' }, v2], '2027-01-06').id, Med.pickVersion([v2], '2026-12-24').id, Med.pickVersion([stopped], '2026-12-24').id], ['id1', 'v2', 'v2', 's']);
       eq('a planned change after this version is found', [Med.laterVersion([o, v2], o)?.id, Med.laterVersion([o, v2], v2)?.id], ['v2', undefined]);
+    }
+    {
+      const S2 = { ...Med.DEFAULT_SETTINGS, customSlots: [{ id: 'c_a', label: 'At bedtime', after: 'after_dinner' }, { id: 'c_b', label: 'Abc something', after: 'after_dinner' }] };
+      const codes = Med.slotCodes(S2.customSlots);
+      eq('printed timing codes: the seven standard ones, own timings get unique three-letter codes', [codes.empty, codes.before_breakfast, codes.after_breakfast, codes.before_lunch, codes.after_lunch, codes.before_dinner, codes.after_dinner, codes.c_a, codes.c_b, new Set(Object.values(codes)).size], ['ES', 'BB', 'AB', 'BL', 'AL', 'BD', 'AD', 'ATB', 'ABC', 9]);
+      eq('printed dates are DD MMM YYYY', [Med.pdfDate('2026-12-05'), Med.pdfDate('2027-01-31')], ['05 Dec 2026', '31 Jan 2027']);
+      eq('age on the day: typed age plus whole years since it was typed', [Med.ageOnDay({ age: 72, ageOn: '2026-03-10' }, '2026-12-26'), Med.ageOnDay({ age: 72, ageOn: '2026-03-10' }, '2027-03-09'), Med.ageOnDay({ age: 72, ageOn: '2026-03-10' }, '2027-03-10'), Med.ageOnDay({ age: 72 }, '2030-01-01'), Med.ageOnDay({}, '2026-01-01')], [72, 72, 73, 72, null]);
+      const m1 = { id: 'a', groupId: 'g1', personId: 'p', name: 'Metformin', kind: 'tab', dose: '500 mg', slots: ['after_breakfast', 'after_dinner'], since: '2026-12-01', until: '2026-12-10', days: [] } as any;
+      const m2 = { ...m1, id: 'b', dose: '1000 mg', since: '2026-12-11', until: undefined };
+      const m3 = { id: 'c', groupId: 'g2', personId: 'p', name: 'Insulin', kind: 'inj', dose: '12 units', slots: ['c_a'], since: '2026-12-01', days: [] } as any;
+      const rep = Med.buildReport([m1, m2, m3], { '2026-12': { d02_g1_after_breakfast: '08:30' } }, '2026-12-01', '2026-12-14', new Date('2026-12-20T12:00:00'), S2);
+      const groups = pdfGroups(rep, S2);
+      eq('pdf columns: one group per medicine and dose, labelled type + name + dose + unit', groups.map((g) => [g.label, g.slots.join('/')]), [['Inj Insulin 12 units', 'c_a'], ['Tab Metformin 500 mg', 'after_breakfast/after_dinner'], ['Tab Metformin 1000 mg', 'after_breakfast/after_dinner']]);
+      eq('pdf columns are split over pages without cutting a medicine in two', chunkGroups([{ key: 'a', label: 'a', slots: ['x', 'y', 'z'] }, { key: 'b', label: 'b', slots: ['x', 'y'] }, { key: 'c', label: 'c', slots: ['x'] }], 4).map((c) => c.map((g) => g.key).join('')), ['a', 'bc']);
+      const bytes = reportPdf({ name: 'Mrs A. Kumar', age: 72, ageOn: '2026-01-01', gender: 'F' }, rep, S2, '2026-12-26');
+      const txt = Array.from(bytes).map((b) => String.fromCharCode(b)).join('');
+      eq('the pdf is a real A4 portrait file with a correct cross-reference table', [txt.startsWith('%PDF-1.4'), txt.trimEnd().endsWith('%%EOF'), txt.includes('/MediaBox [0 0 595.28 841.89]'), (() => { const at = Number(txt.match(/startxref\n(\d+)/)![1]); return txt.slice(at, at + 4) === 'xref'; })(), (() => { const x = txt.slice(Number(txt.match(/startxref\n(\d+)/)![1])).split('\n').filter((l) => / n $/.test(l)); return x.every((l) => { const o = Number(l.slice(0, 10)); return /^\d+ 0 obj/.test(txt.slice(o, o + 12)); }); })()], [true, true, true, true, true]);
+      eq('the pdf holds the patient line, the period, dates as DD MMM YYYY and the vertical names', [txt.includes('(Mrs A. Kumar)'), txt.includes('(Age 73, F)') || txt.includes('(Age 72, F)'), txt.includes('(01 Dec 2026)'), txt.includes('(to 14 Dec 2026)'), txt.includes('(14 Dec 2026)'), txt.includes('(Tab Metformin 500 mg)'), txt.includes('(Inj Insulin 12 units)'), txt.includes('0 1 -1 0')], [true, true, true, true, true, true, true, true]);
+      eq('text widths: a known string and fitting with an ellipsis', [Math.round(textWidth('Hello', 10) * 100) / 100, fitText('Metformin 500 mg', 8, 8).endsWith('…'), fitText('ok', 50, 8)], [Math.round((((722 + 556 + 222 + 222 + 556) / 1000) * 10 / (72 / 25.4)) * 100) / 100, true, 'ok']);
     }
     eq('meds: a time of day in use cannot be removed', [Med.slotInUse(meds, 'c_bed', '2026-12-24'), Med.slotInUse(meds, 'c_zzz', '2026-12-24'), Med.slotInUse([mk({ slots: ['c_bed'], until: '2026-12-01' })], 'c_bed', '2026-12-24')], [true, false, false]);
   }

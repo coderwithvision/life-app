@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Pencil, Plus, Use
 import { auth } from '../firebase';
 import { tap, success, warn } from '../utils/haptics';
 import {
-  PERSON_COLORS, PERSON_EMOJI, DEFAULT_SETTINGS, addDays, clockStr, dayStr, fmtClock, fmtHHMM, focusSlot, medTitle, parseDay, planDay, slotMinutes, totalsOf,
+  PERSON_COLORS, PERSON_EMOJI, DEFAULT_SETTINGS, addDays, clockStr, dayStr, fmtClock, fmtHHMM, ageOnDay, focusSlot, medTitle, parseDay, planDay, slotMinutes, totalsOf,
   type Med, type MedSettings, type Person, type SlotGroup,
 } from '../utils/medLogic';
 import { addPerson, markTaken, unmarkTaken, updatePerson, watchMeds, watchMonth, watchPeople, watchSettings } from '../services/medService';
@@ -148,17 +148,21 @@ function Ring({ taken, total, color }: { taken: number; total: number; color: st
 
 // ---------------------------------------------------------------- person sheet (add / edit)
 
-function PersonSheet({ person, onClose, onDone }: { person: Person | null; onClose: () => void; onDone: (id?: string) => void }) {
+function PersonSheet({ person, today, onClose, onDone }: { person: Person | null; today: string; onClose: () => void; onDone: (id?: string) => void }) {
   const [name, setName] = useState(person?.name || '');
+  const [age, setAge] = useState(() => { const a = person ? ageOnDay(person, today) : null; return a === null ? '' : String(a); });
+  const [gender, setGender] = useState<'M' | 'F' | ''>(person?.gender || '');
   const [emoji, setEmoji] = useState(person?.emoji || PERSON_EMOJI[0]);
   const [color, setColor] = useState(person?.color || PERSON_COLORS[0]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const save = async () => {
+    const n = age.trim() === '' ? null : Number(age);
+    if (n !== null && (!Number.isFinite(n) || n < 0 || n > 120)) { setErr('Please enter an age between 0 and 120, or leave it empty.'); return; }
     setBusy(true); setErr('');
     try {
-      if (person) { await updatePerson(person.id, { name, emoji, color }); onDone(person.id); }
-      else { const id = await addPerson({ name, emoji, color }); onDone(id); }
+      if (person) { await updatePerson(person.id, { name, emoji, color, age: n, gender: gender || null }, today); onDone(person.id); }
+      else { const id = await addPerson({ name, emoji, color, age: n, gender: gender || null }, today); onDone(id); }
     } catch (e: any) { setErr(e?.message || 'Could not save. Please try again.'); setBusy(false); }
   };
   return (
@@ -174,6 +178,20 @@ function PersonSheet({ person, onClose, onDone }: { person: Person | null; onClo
       <div>
         <label className={LABEL}>Name</label>
         <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="For example: Mom, Dad, Grandpa" className={BIG_INPUT} autoFocus={!person} />
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className={LABEL}>Age <span className="font-semibold text-slate-500">(for the report)</span></label>
+          <input value={age} onChange={(e) => setAge(e.target.value.replace(/[^\d]/g, '').slice(0, 3))} inputMode="numeric" placeholder="For example: 72" className={BIG_INPUT} />
+        </div>
+        <div>
+          <label className={LABEL}>Gender</label>
+          <div className="grid grid-cols-2 gap-2">
+            {(['M', 'F'] as const).map((g) => (
+              <button key={g} onClick={() => setGender(gender === g ? '' : g)} aria-pressed={gender === g} className={`h-[60px] rounded-2xl border-2 text-[22px] font-black ${gender === g ? 'bg-slate-900 border-slate-900 text-white' : 'bg-white border-slate-200 text-slate-700'}`}>{g}</button>
+            ))}
+          </div>
+        </div>
       </div>
       <div>
         <label className={LABEL}>Picture</label>
@@ -279,7 +297,7 @@ export default function MedicineTab() {
             <UserPlus size={24} /> Add the first person
           </button>
         </div>
-        {personSheet && <PersonSheet person={personSheet === 'new' ? null : personSheet} onClose={() => setPersonSheet(null)} onDone={(id) => { if (id) setPersonId(id); setPersonSheet(null); }} />}
+        {personSheet && <PersonSheet person={personSheet === 'new' ? null : personSheet} today={today} onClose={() => setPersonSheet(null)} onDone={(id) => { if (id) setPersonId(id); setPersonSheet(null); }} />}
       </div>
     );
   }
@@ -388,7 +406,7 @@ export default function MedicineTab() {
       {section === 'report' && <MedicineReport person={person} people={shown} onPerson={setPersonId} meds={meds} settings={settings} today={today} />}
 
       <Toast toast={toast} onGone={clear} />
-      {personSheet && <PersonSheet person={personSheet === 'new' ? null : personSheet} onClose={() => setPersonSheet(null)} onDone={(id) => { if (id) setPersonId(id); setPersonSheet(null); }} />}
+      {personSheet && <PersonSheet person={personSheet === 'new' ? null : personSheet} today={today} onClose={() => setPersonSheet(null)} onDone={(id) => { if (id) setPersonId(id); setPersonSheet(null); }} />}
     </div>
   );
 }
